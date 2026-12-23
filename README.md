@@ -2,7 +2,7 @@
 
 DeepSeek Harness（DSH）插件：在 DSH 中嵌入无界画布页面，提供右侧对话面板、官方语音输入入口，并把 7 个无界画布工具转发给无界画布里的 **画布代理与同步** 插件（`canvas-agent` v2.0.x）执行。
 
-> 版本：1.5.0（DSH skill 规范化版）。DSH 侧保留界面、工具声明与参数渲染；实际的生图、编辑、视频生成、工具适配、任务队列和画布节点回写由无界画布插件负责。
+> 版本：1.5.1。DSH 侧保留界面、工具声明与参数渲染；实际的生图、编辑、视频生成、工具适配、任务队列和画布节点回写由无界画布插件负责。1.5.1 将 15 个转发工具面向 Agent 的使用说明与 canvas-agent 2.0.7 同步：后台视频看门狗自动收尾（status 为可选查询）、视频超分模型口径、LoRA 顶层/嵌套参数及本地 ffmpeg 依赖说明。
 
 ## 来源与致谢
 
@@ -33,7 +33,7 @@ DeepSeek Harness（DSH）插件：在 DSH 中嵌入无界画布页面，提供�
   - 生成工具支持 `loras` 参数（或 `params.loras`）叠加最多 10 个 LoRA
 - **画布生命周期工具**：`wujie_canvas_status`、`wujie_canvas_deploy_check`、`wujie_canvas_start`（来自 `canvas-host.js`）。
 
-配套的无界画布插件仓库：**wujie-canvas-agent-sync**（`canvas-agent` v2.0.4+）。如果无界画布中没有安装/启用该插件，DSH 里的工具会明确提示未找到工具执行接口。
+配套的无界画布插件仓库：**wujie-canvas-agent-sync**（推荐 `canvas-agent` v2.0.7+；v2.0.6+ 支持异步视频任务后台看门狗）。如果无界画布中没有安装/启用该插件，DSH 里的工具会明确提示未找到工具执行接口。
 
 ## 按 DSH 插件 skill 的实现说明
 

@@ -1294,15 +1294,19 @@ export function apply(ctx, config) {
   register({
     name: 'wujie_generate_video',
     description:
-      'Submit an asynchronous video generation task to Wujie Canvas (无界画布) and, by default, poll for up '
-      + 'to 30 seconds. Returns the task `id`; if status is not completed yet, call wujie_video_status with that '
-      + 'id (optionally waitSeconds up to 180) until it is completed or failed. When completed the tool downloads '
-      + 'the video to a local file and returns its `path`. Use wujie_model_schema first for the chosen model: '
+      'Submit an asynchronous video generation task to Wujie Canvas (无界画布) and, by default, wait up '
+      + 'to 30 seconds for it. If it is still running when this wait ends, a gateway watchdog keeps tracking '
+      + 'it in the background and writes progress/final media back to the canvas automatically; calling '
+      + 'wujie_video_status is optional for checking progress yourself, not required to finish the job. Once '
+      + 'the blocking wait sees completion the tool downloads the video to a local file and returns its `path`. '
+      + 'Use wujie_model_schema first for the chosen model: '
       + '`params` carries seed/steps/cfg/transition_step/lowres_scale etc.; `mode` selects a variant; `images` '
       + 'are local reference image paths uploaded to the gateway (order matters; max 8); `videos` max 1 and '
       + '`audios` max 2 are optional local reference paths. `size` is "WIDTHxHEIGHT"; `seconds` sets clip '
       + 'length; `ratio` (e.g. "16:9") and `resolution_name` are optional top-level pass-throughs. '
-      + 'Set waitSeconds:0 to return right after submission.',
+      + 'For video-h3-ref2va-novdn, pass mode:"reference" with reference images or mode:"text" for text-only; '
+      + 'the gateway reports an error if mode/reference requirements are missing or GPU memory is insufficient. '
+      + 'Set waitSeconds:0 to return right after submission; the watchdog still owns completion.',
     parameters: {
       type: 'object',
       properties: {
@@ -1371,7 +1375,7 @@ export function apply(ctx, config) {
         return [{
           type: 'text',
           text: `视频任务 ${value.id} 已提交，当前状态 ${value.status}，进度 ${value.progress ?? 0}。`
-            + '请调用 wujie_video_status（可传 waitSeconds）继续查询，完成时会自动保存为本地文件。',
+            + '网关看门狗会在后台继续跟踪并自动回写画布结果，无需再次调用 wujie_video_status（也可主动查询进度）。',
         }]
       },
     },
@@ -1445,11 +1449,11 @@ export function apply(ctx, config) {
         : undefined
       if (waitSeconds <= 0) {
         if (jobId) await syncVideoJobSnapshot(base, settings, headers, jobId, snapshotOf(created, id))
-        return { ...snapshotOf(created, id), model, note: '任务已提交；请用 wujie_video_status 查询。' }
+        return { ...snapshotOf(created, id), model, note: '任务已提交；网关看门狗会在后台继续跟踪并自动回写结果，无需再次调用 wujie_video_status（也可主动查询）。' }
       }
       const snapshot = await waitForVideo(base, settings, headers, id, waitSeconds, exec.signal, onSnapshot)
       if (snapshot.model === undefined) snapshot.model = created?.model || model
-      if (!VIDEO_TERMINAL.has(snapshot.status)) snapshot.note = '仍在生成；请用 wujie_video_status 继续查询。'
+      if (!VIDEO_TERMINAL.has(snapshot.status)) snapshot.note = '仍在生成；网关看门狗会在后台继续跟踪并自动回写结果，也可再次调用 wujie_video_status 主动查询。'
       return snapshot
     },
   })
@@ -1458,10 +1462,13 @@ export function apply(ctx, config) {
   register({
     name: 'wujie_video_status',
     description:
-      'Check a Wujie Canvas video task by id. Returns status, progress, error and timing. Optionally blocks up '
-      + 'to waitSeconds (max 180) polling every few seconds. When the task is completed it downloads the video '
-      + 'once to the plugin output directory and returns its local `path`. Statuses: queued / running / '
-      + 'cancelling / completed / failed / cancelled.',
+      'Check a Wujie Canvas video task by id. This is optional progress inspection: the gateway watchdog '
+      + 'already tracks tasks returned by wujie_generate_video / wujie_video_interpolate / wujie_video_upscale '
+      + 'and writes final media back to the canvas without requiring this call. Returns status, numeric '
+      + 'progress, step/totalSteps when the gateway supplies real step data, error and timing. Optionally '
+      + 'blocks up to waitSeconds (max 180) polling every few seconds. When completed it downloads the video '
+      + 'once to the plugin output directory and returns local `path`/bytes. Statuses: queued / running / '
+      + 'cancelling / completed / failed / cancelled; failed tasks include the gateway error.',
     parameters: {
       type: 'object',
       properties: {
@@ -1521,8 +1528,11 @@ export function apply(ctx, config) {
   register({
     name: 'wujie_video_cancel',
     description:
-      'Cancel a queued or running Wujie Canvas video task by id. Queued tasks become cancelled immediately; '
-      + 'running tasks enter cancelling and are interrupted in ComfyUI. Returns the task snapshot.',
+      'Cancel a queued or running Wujie Canvas video task by task id (from wujie_generate_video or a video adapter). '
+      + 'Queued tasks become cancelled immediately; running tasks enter cancelling and are interrupted in ComfyUI. '
+      + 'The returned snapshot may still be cancelling; the gateway watchdog writes the terminal cancelled state '
+      + 'back to the canvas job so it can deliver a cancelled/error node and stop pausing sync. Do not reuse a '
+      + 'cancelled task id; submit a new task to retry.',
     parameters: {
       type: 'object',
       properties: {
@@ -1581,22 +1591,22 @@ export function apply(ctx, config) {
     render: (_args, value) => jsonRender(value),
     timeoutMs,
   })
-  forwarded('wujie_list_loras', 'List available ComfyUI LoRA weights; pass [{name, strength}] via params.loras (max 10) in generation tools.',
+  forwarded('wujie_list_loras', 'List available ComfyUI LoRA weights. Use the returned file names with wujie_generate_image / wujie_edit_image / wujie_generate_video: pass a stack of up to 10 [{name, strength}] objects either as the top-level `loras` argument or inside `params.loras`. Optional `q` filters names (case-insensitive substring).',
     { type: 'object', properties: { q: { type: 'string', description: 'Optional name filter' } } }, 60000)
-  forwarded('wujie_image_upscale', 'Upscale one image via Wujie Canvas upscale workflows (image-esrgan-upscale or image-seedvr2-upscale).',
+  forwarded('wujie_image_upscale', 'Upscale one local image through a Wujie Canvas image-upscale workflow and write the result to the canvas. `image` must be an accessible local file path. `model` defaults to image-esrgan-upscale (fast RealESRGAN, output size set by upscale_model); alternative image-seedvr2-upscale accepts params such as resolution/seed/color_correction/blocks_to_swap. Returns output image path, byte size and canvas publications; failures are reported instead of a fake success.',
     { type: 'object', required: ['image'], properties: {
       image: { type: 'string', description: 'Absolute local path to the source image' },
       model: { type: 'string', description: 'Upscale workflow id, default image-esrgan-upscale' },
       params: { type: 'object', description: 'Workflow params (resolution/seed/color_correction/upscale_model)' },
       prompt: { type: 'string' },
     } }, 16 * 60 * 1000)
-  forwarded('wujie_four_view', 'Generate a 4-view character sheet (face close-up, front, side, back) from one character reference image.',
+  forwarded('wujie_four_view', 'Generate one 4-view character sheet (face close-up, front, side and back full-body views) from ONE local character reference image using the image-krea2-four-view workflow. Optional `prompt` overrides the default four-view instruction; optional `params` are workflow parameters. Returns the generated sheet path and writes it to the canvas. Not intended for multi-character fusion or multi-reference grids.',
     { type: 'object', required: ['image'], properties: {
       image: { type: 'string', description: 'Absolute local path to the character reference image' },
       prompt: { type: 'string', description: 'Overrides the default four-view prompt' },
       params: { type: 'object' },
     } }, 16 * 60 * 1000)
-  forwarded('wujie_image_transform', 'Locally transform an image: rotate, crop, scale, or split into a grid; outputs are saved and written to the canvas.',
+  forwarded('wujie_image_transform', 'Locally transform one image with ffmpeg/ffprobe on the machine running canvas-agent: rotate (angle degrees), crop (x/y/width/height, normalized 0-1 or pixels), scale (requires scale or width/height; multiplier 0.05-16) or split into a rows x cols grid. Input `image` is a local absolute path; outputs are saved under the plugin output directory and written to the canvas (split creates multiple images). If ffmpeg/ffprobe is missing, only local processing tools fail with a clear error and no canvas job is created.',
     { type: 'object', required: ['image', 'operation'], properties: {
       image: { type: 'string' },
       operation: { type: 'string', enum: ['rotate', 'crop', 'scale', 'split'] },
@@ -1609,26 +1619,26 @@ export function apply(ctx, config) {
       rows: { type: 'integer', description: 'split rows, default 2' },
       cols: { type: 'integer', description: 'split cols, default 2' },
     } }, 10 * 60 * 1000)
-  forwarded('wujie_video_interpolate', 'Interpolate a video 2x or 3x using RIFE via the Wujie video-toolkit gateway.',
+  forwarded('wujie_video_interpolate', 'Interpolate a local video by 2x or 3x with RIFE through the Wujie video-toolkit gateway, producing a smoother frame-rate video. `video` is a local absolute path; `multiplier` defaults to 2x; waitSeconds defaults to 120 (max 180). A completed call returns status/path/bytes/canvasAgentJob; if the wait expires or waitSeconds is 0 the gateway watchdog continues in the background and writes the finished video to the canvas, so calling wujie_video_status is optional. RIFE reports numeric progress but may not expose step/total counts.',
     { type: 'object', required: ['video'], properties: {
       video: { type: 'string', description: 'Absolute local path to the video' },
       multiplier: { type: 'string', enum: ['2x', '3x'], description: 'Default 2x' },
       waitSeconds: { type: 'number', description: 'Seconds to wait, default 120; 0 returns immediately' },
     } }, 20 * 60 * 1000)
-  forwarded('wujie_video_upscale', 'Upscale a video using Wujie Canvas video upscale workflows (seedvr2/esrgan/relayvsr).',
+  forwarded('wujie_video_upscale', 'Upscale a local video with a Wujie Canvas workflow registered as an upscale-category video workflow. `model` defaults to video-seedvr2-upscale; video-relayvsr-2x is a faster alternative when available on the current gateway. Other IDs (for example video-esrgan_2x on gateways where it is not registered as upscale) are rejected by the gateway with not_upscale_workflow. waitSeconds defaults to 180 (max 180); an unfinished call is tracked by the gateway watchdog and written back to the canvas automatically, with wujie_video_status optional for manual checks. Availability depends on the installed gateway registry.',
     { type: 'object', required: ['video'], properties: {
-      video: { type: 'string' },
-      model: { type: 'string', description: 'Default video-seedvr2-upscale' },
+      video: { type: 'string', description: 'Absolute local path to the source video' },
+      model: { type: 'string', description: 'Gateway upscale-category video workflow id; default video-seedvr2-upscale, optionally video-relayvsr-2x when registered as upscale.' },
       params: { type: 'object' },
       waitSeconds: { type: 'number', description: 'Default 180' },
     } }, 25 * 60 * 1000)
-  forwarded('wujie_video_frame', 'Extract the first, last, or timestamp frame of a video as a PNG and write it to the canvas.',
+  forwarded('wujie_video_frame', 'Extract one frame from a local video as PNG using ffmpeg/ffprobe on the machine running canvas-agent: position "first" (default), "last", or "time" with `time` in seconds. Returns the frame image path/size and writes it to the canvas. Missing ffmpeg or ffprobe produces a clear tool error without creating a canvas node; other remote tools are unaffected.',
     { type: 'object', required: ['video'], properties: {
       video: { type: 'string' },
       position: { type: 'string', enum: ['first', 'last', 'time'], description: 'Default first' },
       time: { type: 'number', description: 'Seconds when position=time' },
     } }, 5 * 60 * 1000)
-  forwarded('wujie_video_reference_prepare', 'Compose 2-4 reference images into one grid image to emulate video-toolkit multi-reference acceleration.',
+  forwarded('wujie_video_reference_prepare', 'Compose 2-4 local reference images into one grid PNG with ffmpeg as a lightweight preparation step for video reference generation. `width`/`height` set each cell size (defaults 768x432); images are placed left-to-right in a 2-column grid. This is an approximate local helper, not the original video-toolkit multi-reference acceleration inference itself. Requires only ffmpeg (not ffprobe); returns the grid path and writes it to the canvas.',
     { type: 'object', required: ['images'], properties: {
       images: { type: 'array', items: { type: 'string' }, description: '2-4 local image paths' },
       width: { type: 'integer', description: 'Cell width, default 768' },
