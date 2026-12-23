@@ -9,11 +9,172 @@ window.__ModuleLoader__.load({
     let runtimeCtx = null;
     let capturedSessionId = "";
     let speechRemote = null;
+    const LOCALE_NS = "dsh-wujie-bridge";
+    const STRINGS = {
+      zh: {
+        "app.title": "无界画布",
+        "content.image": "[图片]",
+        "content.toolCall": "[调用工具 {name}]",
+        "err.unknown": "未知错误",
+        "err.audioUnsupported": "当前环境不支持音频处理",
+        "err.emptyAudio": "录音内容为空",
+        "err.resampleUnsupported": "当前环境不支持音频重采样",
+        "err.micDenied": "麦克风权限被拒绝，请在系统/应用设置中允许后重试",
+        "err.micNotFound": "没有找到可用的麦克风设备",
+        "err.noSpeech": "没有识别到文字，请靠近麦克风再试一次",
+        "err.voiceFailed": "语音识别失败：{message}",
+        "err.needSession": "先在对话里发一条消息，再回到画布。",
+        "err.sessionService": "DSH 会话服务不可用。",
+        "err.connect": "无法连接会话：{message}",
+        "err.load": "会话加载失败：{message}",
+        "err.send": "发送失败",
+        "err.voiceUnavailable": "官方语音输入服务未就绪，请确认 DSH 的「语音输入」已启用",
+        "err.noMicSupport": "当前环境不支持麦克风录音",
+        "err.recordFailed": "录音失败",
+        "err.emptyRecording": "没有录到声音，请重试",
+        "err.transcribeFailed": "语音识别服务返回失败",
+        "err.canvasUnavailable": "无法连接画布服务",
+        "err.startFailed": "启动失败",
+        "session.current": "当前会话",
+        "session.none": "没有会话",
+        "dock.title": "DSH 对话",
+        "status.disconnected": "未连接",
+        "status.connecting": "连接中…",
+        "status.thinking": "正在思考…",
+        "status.online": "在线",
+        "action.stop": "停止",
+        "action.clear": "清空",
+        "action.clearTitle": "清空输入框",
+        "action.send": "发送",
+        "action.sending": "发送中…",
+        "chat.empty": "这个会话还没有消息。直接在下面输入，就会发送给 DSH Agent。",
+        "chat.thinking": "DSH 正在思考…回复完成后会出现在这里。",
+        "input.placeholder": "在这里直接对 DeepSeek 说话，Enter 发送，Shift+Enter 换行",
+        "voice.titleIdle": "语音输入（使用 DSH 官方语音识别）",
+        "voice.titleRecording": "点击停止并识别",
+        "voice.titleRequesting": "等待麦克风授权…",
+        "voice.titleTranscribing": "正在识别…",
+        "voice.ariaIdle": "语音输入",
+        "voice.ariaRecording": "停止并识别",
+        "voice.hintRecording": "正在录音…再次点击麦克风按钮停止并识别到输入框",
+        "voice.hintRequesting": "等待麦克风授权…",
+        "voice.hintTranscribing": "正在用 DSH 官方语音识别转换…",
+        "bar.starting": "正在启动…",
+        "bar.start": "启动工作台",
+        "bar.refresh": "刷新",
+        "bar.fullscreen": "全屏",
+        "bar.exitFullscreen": "退出全屏",
+        "bar.collapseDock": "收起对话",
+        "bar.openDock": "对话",
+        "bar.newWindow": "新窗口",
+        "bar.checking": "检查本机工作台…",
+        "bar.gatewayOnline": "网关在线",
+        "bar.comfyOnline": "ComfyUI 在线",
+        "bar.comfyOffline": "ComfyUI 离线",
+        "bar.startingWorkbench": "本机工作台启动中…",
+        "bar.notStarted": "本机工作台未启动",
+        "cover.notStarted": "本机工作台未启动",
+        "cover.notFound": "未找到无界工作台",
+        "cover.bodyInstalled": "无界画布需要本机网关和 ComfyUI。启动会运行你已安装的工作台（含 ComfyUI），不会重复安装。",
+        "cover.bodyMissing": "没有找到工作台目录：{root}。请先安装，或在插件配置里填写 workbenchRoot。",
+        "cover.launcherOk": "检测到启动器已在运行，可直接启动画布。",
+        "cover.startLocal": "启动本机工作台",
+        "cover.browseOnly": "仅浏览画布",
+        "cover.footDetect": "启动后会自动检测网关；ComfyUI 准备好后即可生成。",
+        "cover.footSync": "若已在无界画布启用「画布代理与同步」插件，本页画布会和同一网关下其他本地浏览器的画布共享同步；否则数据仅保存在本页浏览器中。",
+      },
+      en: {
+        "app.title": "Wujie Canvas",
+        "content.image": "[Image]",
+        "content.toolCall": "[Tool call {name}]",
+        "err.unknown": "Unknown error",
+        "err.audioUnsupported": "Audio processing is not supported in this environment",
+        "err.emptyAudio": "The recording is empty",
+        "err.resampleUnsupported": "Audio resampling is not supported in this environment",
+        "err.micDenied": "Microphone permission was denied. Allow it in system/app settings and try again.",
+        "err.micNotFound": "No available microphone was found",
+        "err.noSpeech": "No speech was recognized. Move closer to the microphone and try again.",
+        "err.voiceFailed": "Speech recognition failed: {message}",
+        "err.needSession": "Send a message in a chat first, then come back to the canvas.",
+        "err.sessionService": "The DSH session service is unavailable.",
+        "err.connect": "Cannot connect to the session: {message}",
+        "err.load": "Failed to load the session: {message}",
+        "err.send": "Send failed",
+        "err.voiceUnavailable": "The official voice input service is not ready. Make sure DSH Voice Input is enabled.",
+        "err.noMicSupport": "Microphone recording is not supported in this environment",
+        "err.recordFailed": "Recording failed",
+        "err.emptyRecording": "No audio was recorded. Please try again.",
+        "err.transcribeFailed": "The speech recognition service returned an error",
+        "err.canvasUnavailable": "Cannot connect to the canvas service",
+        "err.startFailed": "Start failed",
+        "session.current": "Current session",
+        "session.none": "No sessions",
+        "dock.title": "DSH chat",
+        "status.disconnected": "Disconnected",
+        "status.connecting": "Connecting…",
+        "status.thinking": "Thinking…",
+        "status.online": "Online",
+        "action.stop": "Stop",
+        "action.clear": "Clear",
+        "action.clearTitle": "Clear input",
+        "action.send": "Send",
+        "action.sending": "Sending…",
+        "chat.empty": "No messages in this session yet. Type below to send to the DSH agent.",
+        "chat.thinking": "DSH is thinking… The reply will appear here when ready.",
+        "input.placeholder": "Message DeepSeek here. Enter to send, Shift+Enter for a new line",
+        "voice.titleIdle": "Voice input (DSH official speech recognition)",
+        "voice.titleRecording": "Click to stop and transcribe",
+        "voice.titleRequesting": "Waiting for microphone permission…",
+        "voice.titleTranscribing": "Transcribing…",
+        "voice.ariaIdle": "Voice input",
+        "voice.ariaRecording": "Stop and transcribe",
+        "voice.hintRecording": "Recording… Click the microphone button again to stop and transcribe into the input box",
+        "voice.hintRequesting": "Waiting for microphone permission…",
+        "voice.hintTranscribing": "Transcribing with DSH official speech recognition…",
+        "bar.starting": "Starting…",
+        "bar.start": "Start workbench",
+        "bar.refresh": "Refresh",
+        "bar.fullscreen": "Fullscreen",
+        "bar.exitFullscreen": "Exit fullscreen",
+        "bar.collapseDock": "Hide chat",
+        "bar.openDock": "Chat",
+        "bar.newWindow": "New window",
+        "bar.checking": "Checking local workbench…",
+        "bar.gatewayOnline": "Gateway online",
+        "bar.comfyOnline": "ComfyUI online",
+        "bar.comfyOffline": "ComfyUI offline",
+        "bar.startingWorkbench": "Local workbench starting…",
+        "bar.notStarted": "Local workbench not started",
+        "cover.notStarted": "Local workbench not started",
+        "cover.notFound": "Wujie workbench not found",
+        "cover.bodyInstalled": "Wujie Canvas needs the local gateway and ComfyUI. Starting it runs your installed workbench (including ComfyUI) without reinstalling anything.",
+        "cover.bodyMissing": "Workbench directory not found: {root}. Install it first, or set workbenchRoot in the plugin config.",
+        "cover.launcherOk": "The launcher is already running; you can start the canvas directly.",
+        "cover.startLocal": "Start local workbench",
+        "cover.browseOnly": "Browse canvas only",
+        "cover.footDetect": "The gateway is detected automatically after startup; generation is available once ComfyUI is ready.",
+        "cover.footSync": "With the Wujie Canvas Agent & Sync plugin enabled, this canvas shares edits with other local browsers using the same gateway; otherwise data stays only in this browser page.",
+      },
+    };
+    let translateFn = null;
+    function tr(key, params) {
+      if (typeof translateFn === "function") {
+        try {
+          const value = translateFn(key, params);
+          if (typeof value === "string" && value !== key) return value;
+        } catch {}
+      }
+      let text = (STRINGS.zh && STRINGS.zh[key]) || key;
+      if (params && typeof params === "object") {
+        for (const name of Object.keys(params)) text = text.split("{" + name + "}").join(String(params[name]));
+      }
+      return text;
+    }
 
     const buttonStyle = {
-      border: "1px solid #1e2833",
-      background: "#111821",
-      color: "#b9c7d6",
+      border: "1px solid var(--dsw-alias-border-l1)",
+      background: "var(--dsw-alias-bg-layer-2)",
+      color: "var(--dsw-alias-label-primary)",
       borderRadius: 7,
       padding: "3px 8px",
       fontSize: 11,
@@ -21,9 +182,9 @@ window.__ModuleLoader__.load({
     };
     const primaryButtonStyle = {
       ...buttonStyle,
-      borderColor: "#2f9c8c",
-      background: "#1f7f72",
-      color: "#eafffb",
+      borderColor: "var(--dsw-alias-brand-primary)",
+      background: "var(--dsw-alias-button-primary-fill)",
+      color: "var(--dsw-alias-label-primary-inverted)",
       fontWeight: 600,
       padding: "7px 14px",
       fontSize: 12,
@@ -46,8 +207,8 @@ window.__ModuleLoader__.load({
       for (const block of content) {
         if (!block || typeof block !== "object") continue;
         if (block.type === "text" && typeof block.text === "string" && block.text.trim()) parts.push(block.text);
-        else if (block.type === "image") parts.push("[图片]");
-        else if (block.type === "tool-call") parts.push("[调用工具 " + (block.name || "?") + "]");
+        else if (block.type === "image") parts.push(tr("content.image"));
+        else if (block.type === "tool-call") parts.push(tr("content.toolCall", { name: block.name || "?" }));
       }
       return parts.join("\n").trim();
     }
@@ -105,7 +266,7 @@ window.__ModuleLoader__.load({
     async function voiceBlobToWavBase64(blob) {
       const arrayBuffer = await blob.arrayBuffer();
       const AudioCtor = window.AudioContext || window.webkitAudioContext;
-      if (!AudioCtor) throw new Error("当前环境不支持音频处理");
+      if (!AudioCtor) throw new Error(tr("err.audioUnsupported"));
       const decoder = new AudioCtor();
       let decoded = null;
       try {
@@ -114,10 +275,10 @@ window.__ModuleLoader__.load({
         try { await decoder.close(); } catch {}
       }
       const seconds = Math.min(Number(decoded && decoded.duration) || 0, 120);
-      if (!(seconds > 0)) throw new Error("录音内容为空");
+      if (!(seconds > 0)) throw new Error(tr("err.emptyAudio"));
       const frames = Math.max(1, Math.ceil(seconds * 16000));
       const OfflineCtor = window.OfflineAudioContext || window.webkitOfflineAudioContext;
-      if (!OfflineCtor) throw new Error("当前环境不支持音频重采样");
+      if (!OfflineCtor) throw new Error(tr("err.resampleUnsupported"));
       const offline = new OfflineCtor(1, frames, 16000);
       const source = offline.createBufferSource();
       source.buffer = decoded;
@@ -129,11 +290,11 @@ window.__ModuleLoader__.load({
 
     function voiceErrorMessage(error) {
       const name = error && error.name ? String(error.name) : "";
-      const message = error && error.message ? String(error.message) : String(error || "未知错误");
-      if (name === "NotAllowedError" || name === "SecurityError" || /permission|denied|not allowed/i.test(message)) return "麦克风权限被拒绝，请在系统/应用设置中允许后重试";
-      if (name === "NotFoundError" || name === "DevicesNotFoundError" || /no.*microphone|device not found/i.test(message)) return "没有找到可用的麦克风设备";
-      if (/empty|no speech|没有识别|未识别/i.test(message)) return "没有识别到文字，请靠近麦克风再试一次";
-      return "语音识别失败：" + message;
+      const message = error && error.message ? String(error.message) : String(error || tr("err.unknown"));
+      if (name === "NotAllowedError" || name === "SecurityError" || /permission|denied|not allowed/i.test(message)) return tr("err.micDenied");
+      if (name === "NotFoundError" || name === "DevicesNotFoundError" || /no.*microphone|device not found/i.test(message)) return tr("err.micNotFound");
+      if (/empty|no speech|没有识别|未识别/i.test(message)) return tr("err.noSpeech");
+      return tr("err.voiceFailed", { message });
     }
 
     function getSpeechRemote() {
@@ -164,18 +325,18 @@ window.__ModuleLoader__.load({
         bindingRef.current = null;
         setLoad({ ready: false, error: "", snapshot: null, eventWindow: null });
         if (!sessionId) {
-          setLoad({ ready: false, error: "先在对话里发一条消息，再回到画布。", snapshot: null, eventWindow: null });
+          setLoad({ ready: false, error: tr("err.needSession"), snapshot: null, eventWindow: null });
           return undefined;
         }
         const sessions = runtimeCtx && (runtimeCtx.sessions || (typeof runtimeCtx.get === "function" ? runtimeCtx.get("sessions") : null));
         if (!sessions || typeof sessions.retain !== "function") {
-          setLoad({ ready: false, error: "DSH 会话服务不可用。", snapshot: null, eventWindow: null });
+          setLoad({ ready: false, error: tr("err.sessionService"), snapshot: null, eventWindow: null });
           return undefined;
         }
         try {
           reference = sessions.retain(sessionId, { source: "gateway" });
         } catch (error) {
-          setLoad({ ready: false, error: "无法连接会话：" + (error && error.message ? error.message : String(error)), snapshot: null, eventWindow: null });
+          setLoad({ ready: false, error: tr("err.connect", { message: error && error.message ? error.message : String(error) }), snapshot: null, eventWindow: null });
           return undefined;
         }
         Promise.resolve(reference.ready).then((binding) => {
@@ -195,7 +356,7 @@ window.__ModuleLoader__.load({
           } catch {}
           update();
         }).catch((error) => {
-          if (!cancelled) setLoad({ ready: false, error: "会话加载失败：" + (error && error.message ? error.message : String(error)), snapshot: null, eventWindow: null });
+          if (!cancelled) setLoad({ ready: false, error: tr("err.load", { message: error && error.message ? error.message : String(error) }), snapshot: null, eventWindow: null });
         });
         return () => {
           cancelled = true;
@@ -274,7 +435,7 @@ window.__ModuleLoader__.load({
           const mode = snapshot && snapshot.running ? "steer" : "queue";
           const result = await binding.session.prompt([{ type: "text", text }], mode);
           if (result && result.ok === false) {
-            throw new Error((result.error && result.error.message) || "发送失败");
+            throw new Error((result.error && result.error.message) || tr("err.send"));
           }
           setDraft("");
         } catch (error) {
@@ -312,11 +473,11 @@ window.__ModuleLoader__.load({
         setVoiceError("");
         const speech = getSpeechRemote();
         if (!speech || typeof speech.transcribe !== "function") {
-          setVoiceError("官方语音输入服务未就绪，请确认 DSH 的「语音输入」已启用");
+          setVoiceError(tr("err.voiceUnavailable"));
           return;
         }
         if (!navigator.mediaDevices || typeof navigator.mediaDevices.getUserMedia !== "function" || typeof MediaRecorder === "undefined") {
-          setVoiceError("当前环境不支持麦克风录音");
+          setVoiceError(tr("err.noMicSupport"));
           return;
         }
         setVoiceState("requesting");
@@ -359,14 +520,14 @@ window.__ModuleLoader__.load({
             recorder.onerror = () => {
               if (settled) return;
               settled = true;
-              reject(new Error("录音失败"));
+              reject(new Error(tr("err.recordFailed")));
             };
             try { recorder.stop(); } catch (error) { settled = true; reject(error); }
           });
           try { current.stream.getTracks().forEach((track) => track.stop()); } catch {}
-          if (!blob || !blob.size) throw new Error("没有录到声音，请重试");
+          if (!blob || !blob.size) throw new Error(tr("err.emptyRecording"));
           const speech = getSpeechRemote();
-          if (!speech || typeof speech.transcribe !== "function") throw new Error("官方语音输入服务未就绪，请确认 DSH 的「语音输入」已启用");
+          if (!speech || typeof speech.transcribe !== "function") throw new Error(tr("err.voiceUnavailable"));
           const audioBase64 = await voiceBlobToWavBase64(blob);
           const controller = new AbortController();
           voiceAbortRef.current = controller;
@@ -378,7 +539,7 @@ window.__ModuleLoader__.load({
               if (!rawResult.ok) {
                 const failure = rawResult.error || {};
                 const detail = failure.details && (failure.details.reason || failure.details.code);
-                throw new Error(failure.message || detail || "语音识别服务返回失败");
+                throw new Error(failure.message || detail || tr("err.transcribeFailed"));
               }
               transcript = rawResult.value;
             } else {
@@ -389,7 +550,7 @@ window.__ModuleLoader__.load({
           }
           const text = transcript && typeof transcript.text === "string" ? transcript.text.trim() : "";
           if (!text) {
-            setVoiceError("没有识别到文字，请靠近麦克风再试一次");
+            setVoiceError(tr("err.noSpeech"));
             setVoiceState("idle");
             return;
           }
@@ -424,7 +585,7 @@ window.__ModuleLoader__.load({
         if (title.startsWith("Mnemon · Idle review")) return false;
         return true;
       });
-      if (sessionId && !rows.some((row) => row.id === sessionId)) rows.unshift({ id: sessionId, title: "当前会话" });
+      if (sessionId && !rows.some((row) => row.id === sessionId)) rows.unshift({ id: sessionId, title: tr("session.current") });
 
       return h("div", {
         style: {
@@ -433,34 +594,34 @@ window.__ModuleLoader__.load({
           maxWidth: "45vw",
           display: "flex",
           flexDirection: "column",
-          borderLeft: "1px solid #1e2833",
-          background: "#0d131b",
-          color: "#dbe6f1",
+          borderLeft: "1px solid var(--dsw-alias-border-l1)",
+          background: "var(--dsw-alias-bg-layer-1)",
+          color: "var(--dsw-alias-label-primary)",
           height: "100%",
           minHeight: 0,
           flex: "0 0 auto",
         },
       },
-        h("div", { style: { display: "flex", alignItems: "center", gap: 6, padding: "8px 10px", borderBottom: "1px solid #1e2833", fontSize: 12 } },
-          h("span", { style: { fontWeight: 600 } }, "DSH 对话"),
-          h("span", { style: { color: running ? "#e5b567" : load.ready ? "#39d3b8" : "#f08a7e", fontSize: 11, marginRight: "auto" } },
-            load.error ? "未连接" : !load.ready ? "连接中…" : running ? "正在思考…" : "在线"
+        h("div", { style: { display: "flex", alignItems: "center", gap: 6, padding: "8px 10px", borderBottom: "1px solid var(--dsw-alias-border-l1)", fontSize: 12 } },
+          h("span", { style: { fontWeight: 600 } }, tr("dock.title")),
+          h("span", { style: { color: running ? "var(--dsw-alias-state-business-primary)" : load.ready ? "var(--dsw-alias-state-success-primary)" : "var(--dsw-alias-state-error-primary)", fontSize: 11, marginRight: "auto" } },
+            load.error ? tr("status.disconnected") : !load.ready ? tr("status.connecting") : running ? tr("status.thinking") : tr("status.online")
           ),
-          h("button", { type: "button", onClick: stop, disabled: !running, style: { ...buttonStyle, opacity: running ? 1 : 0.45 } }, "停止")
+          h("button", { type: "button", onClick: stop, disabled: !running, style: { ...buttonStyle, opacity: running ? 1 : 0.45 } }, tr("action.stop"))
         ),
-        h("div", { style: { display: "flex", gap: 6, padding: "6px 10px", borderBottom: "1px solid #1e2833" } },
+        h("div", { style: { display: "flex", gap: 6, padding: "6px 10px", borderBottom: "1px solid var(--dsw-alias-border-l1)" } },
           h("select", {
             value: sessionId || "",
             onChange: (event) => onPickSession(event.target.value),
-            style: { flex: 1, minWidth: 0, background: "#111821", color: "#dbe6f1", border: "1px solid #1e2833", borderRadius: 6, padding: "4px 6px", fontSize: 12 },
+            style: { flex: 1, minWidth: 0, background: "var(--dsw-alias-bg-base)", color: "var(--dsw-alias-label-primary)", border: "1px solid var(--dsw-alias-border-l1)", borderRadius: 6, padding: "4px 6px", fontSize: 12 },
           }, rows.length === 0
-            ? h("option", { value: "" }, "没有会话")
+            ? h("option", { value: "" }, tr("session.none"))
             : rows.map((row) => h("option", { key: row.id, value: row.id }, (row.title || row.id).slice(0, 48)))),
-          h("button", { type: "button", onClick: () => { setDraft(""); setActionError(""); }, style: buttonStyle, title: "清空输入框" }, "清空")
+          h("button", { type: "button", onClick: () => { setDraft(""); setActionError(""); }, style: buttonStyle, title: tr("action.clearTitle") }, tr("action.clear"))
         ),
         h("div", { ref: scrollerRef, style: { flex: 1, minHeight: 0, overflowY: "auto", padding: "10px", display: "flex", flexDirection: "column", gap: 8 } },
           !load.error && messages.length === 0 && load.ready
-            ? h("div", { style: { color: "#6b7a89", fontSize: 12, lineHeight: 1.8 } }, "这个会话还没有消息。直接在下面输入，就会发送给 DSH Agent。")
+            ? h("div", { style: { color: "var(--dsw-alias-label-tertiary)", fontSize: 12, lineHeight: 1.8 } }, tr("chat.empty"))
             : null,
           messages.map((message) => h("div", {
             key: message.key,
@@ -469,20 +630,20 @@ window.__ModuleLoader__.load({
               maxWidth: "94%",
               padding: "8px 10px",
               borderRadius: 10,
-              background: message.role === "user" ? "#1f4058" : "#172230",
-              color: "#e7eef6",
+              background: message.role === "user" ? "var(--dsw-alias-bg-layer-2)" : "var(--dsw-alias-bg-base)",
+              color: "var(--dsw-alias-label-primary)",
               fontSize: 12.5,
               lineHeight: 1.65,
               whiteSpace: "pre-wrap",
               wordBreak: "break-word",
-              border: "1px solid " + (message.role === "user" ? "#2a5b7c" : "#223346"),
+              border: "1px solid " + (message.role === "user" ? "var(--dsw-alias-border-l2)" : "var(--dsw-alias-border-l1)"),
             },
           }, message.text)),
-          running ? h("div", { style: { color: "#e5b567", fontSize: 12, padding: "4px 2px" } }, "DSH 正在思考…回复完成后会出现在这里。") : null,
-          load.error ? h("div", { style: { color: "#f08a7e", fontSize: 12, lineHeight: 1.7, marginTop: "auto" } }, load.error) : null,
-          actionError ? h("div", { style: { color: "#f08a7e", fontSize: 12, lineHeight: 1.7 } }, actionError) : null
+          running ? h("div", { style: { color: "var(--dsw-alias-state-business-primary)", fontSize: 12, padding: "4px 2px" } }, tr("chat.thinking")) : null,
+          load.error ? h("div", { style: { color: "var(--dsw-alias-state-error-primary)", fontSize: 12, lineHeight: 1.7, marginTop: "auto" } }, load.error) : null,
+          actionError ? h("div", { style: { color: "var(--dsw-alias-state-error-primary)", fontSize: 12, lineHeight: 1.7 } }, actionError) : null
         ),
-        h("div", { style: { display: "flex", gap: 6, padding: "8px 10px", borderTop: "1px solid #1e2833", alignItems: "flex-end" } },
+        h("div", { style: { display: "flex", gap: 6, padding: "8px 10px", borderTop: "1px solid var(--dsw-alias-border-l1)", alignItems: "flex-end" } },
           h("textarea", {
             value: draft,
             onChange: (event) => setDraft(event.target.value),
@@ -493,18 +654,18 @@ window.__ModuleLoader__.load({
                 void send();
               }
             },
-            placeholder: "在这里直接对 DeepSeek 说话，Enter 发送，Shift+Enter 换行",
+            placeholder: tr("input.placeholder"),
             rows: 2,
-            style: { flex: 1, minWidth: 0, height: 72, minHeight: 72, boxSizing: "border-box", resize: "vertical", background: "#111821", color: "#e7eef6", border: "1px solid #1e2833", borderRadius: 8, padding: "6px 8px", fontSize: 12.5, lineHeight: 1.5, fontFamily: "inherit" },
+            style: { flex: 1, minWidth: 0, height: 72, minHeight: 72, boxSizing: "border-box", resize: "vertical", background: "var(--dsw-alias-bg-base)", color: "var(--dsw-alias-label-primary)", border: "1px solid var(--dsw-alias-border-l1)", borderRadius: 8, padding: "6px 8px", fontSize: 12.5, lineHeight: 1.5, fontFamily: "inherit" },
           }),
           h("div", { style: { display: "flex", flexDirection: "column", gap: 6, alignItems: "center", flexShrink: 0 } },
-            h("button", { type: "button", onClick: () => { void send(); }, disabled: sending || !draft.trim() || !load.ready, style: { ...primaryButtonStyle, height: 34, boxSizing: "border-box", display: "inline-flex", alignItems: "center", justifyContent: "center", opacity: sending || !draft.trim() || !load.ready ? 0.45 : 1, padding: "0 14px" } }, sending ? "发送中…" : "发送"),
+            h("button", { type: "button", onClick: () => { void send(); }, disabled: sending || !draft.trim() || !load.ready, style: { ...primaryButtonStyle, height: 34, boxSizing: "border-box", display: "inline-flex", alignItems: "center", justifyContent: "center", opacity: sending || !draft.trim() || !load.ready ? 0.45 : 1, padding: "0 14px" } }, sending ? tr("action.sending") : tr("action.send")),
             h("button", {
               type: "button",
               onClick: onVoiceClick,
               disabled: sending || !load.ready || voiceState === "requesting" || voiceState === "transcribing",
-              title: voiceState === "recording" ? "点击停止并识别" : voiceState === "requesting" ? "等待麦克风授权…" : voiceState === "transcribing" ? "正在识别…" : "语音输入（使用 DSH 官方语音识别）",
-              "aria-label": voiceState === "recording" ? "停止并识别" : "语音输入",
+              title: voiceState === "recording" ? tr("voice.titleRecording") : voiceState === "requesting" ? tr("voice.titleRequesting") : voiceState === "transcribing" ? tr("voice.titleTranscribing") : tr("voice.titleIdle"),
+              "aria-label": voiceState === "recording" ? tr("voice.ariaRecording") : tr("voice.ariaIdle"),
               style: {
                 width: 32,
                 height: 32,
@@ -516,8 +677,8 @@ window.__ModuleLoader__.load({
                 alignItems: "center",
                 justifyContent: "center",
                 border: "none",
-                background: voiceState === "recording" ? "rgba(240,138,126,0.16)" : "transparent",
-                color: voiceState === "recording" ? "#f08a7e" : "var(--dsw-alias-label-secondary, #b9c7d6)",
+                background: voiceState === "recording" ? "var(--dsw-alias-interactive-bg-hover-danger)" : "transparent",
+                color: voiceState === "recording" ? "var(--dsw-alias-state-error-primary)" : "var(--dsw-alias-label-secondary)",
                 cursor: sending || !load.ready || voiceState === "requesting" || voiceState === "transcribing" ? "default" : "pointer",
                 opacity: sending || !load.ready || voiceState === "requesting" || voiceState === "transcribing" ? 0.45 : 1,
               },
@@ -537,11 +698,11 @@ window.__ModuleLoader__.load({
           )
         ),
         voiceState === "recording" || voiceState === "requesting" || voiceState === "transcribing"
-          ? h("div", { style: { padding: "0 10px 6px", fontSize: 11, color: "#e5b567", lineHeight: 1.6 } },
-              voiceState === "recording" ? "正在录音…再次点击麦克风按钮停止并识别到输入框" : voiceState === "requesting" ? "等待麦克风授权…" : "正在用 DSH 官方语音识别转换…")
+          ? h("div", { style: { padding: "0 10px 6px", fontSize: 11, color: "var(--dsw-alias-state-business-primary)", lineHeight: 1.6 } },
+              voiceState === "recording" ? tr("voice.hintRecording") : voiceState === "requesting" ? tr("voice.titleRequesting") : tr("voice.hintTranscribing"))
           : null,
         voiceError
-          ? h("div", { style: { padding: "0 10px 6px", fontSize: 11, color: "#f08a7e", lineHeight: 1.6 } }, voiceError)
+          ? h("div", { style: { padding: "0 10px 6px", fontSize: 11, color: "var(--dsw-alias-state-error-primary)", lineHeight: 1.6 } }, voiceError)
           : null
       );
     }
@@ -609,7 +770,7 @@ window.__ModuleLoader__.load({
             const body = await response.json();
             if (!stopped) setStatus(body);
           } catch {
-            if (!stopped) setStatus((current) => current || { ok: false, error: "无法连接画布服务" });
+            if (!stopped) setStatus((current) => current || { ok: false, error: tr("err.canvasUnavailable") });
           }
         };
         tick();
@@ -642,7 +803,7 @@ window.__ModuleLoader__.load({
             body: "{}",
           });
           const body = await response.json();
-          if (!response.ok || body.ok === false) throw new Error(body.error || "启动失败");
+          if (!response.ok || body.ok === false) throw new Error(body.error || tr("err.startFailed"));
         } catch (error) {
           setStartError(error && error.message ? error.message : String(error));
         } finally {
@@ -657,13 +818,13 @@ window.__ModuleLoader__.load({
       const busy = starting || Boolean(status && status.starting === true);
       const showCover = status !== null && !gatewayOk && !dismissed;
       const statusText = status === null
-        ? "检查本机工作台…"
+        ? tr("bar.checking")
         : gatewayOk
-          ? `网关在线${comfyOk ? " · ComfyUI 在线" : " · ComfyUI 离线"}`
+          ? tr("bar.gatewayOnline") + (comfyOk ? " · " + tr("bar.comfyOnline") : " · " + tr("bar.comfyOffline"))
           : status.starting
-            ? "本机工作台启动中…"
-            : "本机工作台未启动";
-      const statusColor = gatewayOk ? (comfyOk ? "#39d3b8" : "#e5b567") : "#f08a7e";
+            ? tr("bar.startingWorkbench")
+            : tr("bar.notStarted");
+      const statusColor = gatewayOk ? (comfyOk ? "var(--dsw-alias-state-success-primary)" : "var(--dsw-alias-state-business-primary)") : "var(--dsw-alias-state-error-primary)";
 
       return h("div", {
         ref: boxRef,
@@ -672,8 +833,8 @@ window.__ModuleLoader__.load({
           flexDirection: "column",
           height: "100%",
           minHeight: 0,
-          background: "#0a0e13",
-          color: "#e7eef6",
+          background: "var(--dsw-alias-bg-base)",
+          color: "var(--dsw-alias-label-primary)",
         },
       },
         h("div", {
@@ -682,28 +843,28 @@ window.__ModuleLoader__.load({
             alignItems: "center",
             gap: 8,
             padding: "6px 10px",
-            borderBottom: "1px solid #1e2833",
+            borderBottom: "1px solid var(--dsw-alias-border-l1)",
             fontSize: 12,
             flex: "0 0 auto",
           },
         },
-          h("span", { style: { color: "#dbe6f1", fontWeight: 600, marginRight: 4 } }, "无界画布"),
+          h("span", { style: { color: "var(--dsw-alias-label-primary)", fontWeight: 600, marginRight: 4 } }, tr("app.title")),
           h("span", { style: { color: statusColor, fontSize: 11, marginRight: "auto" } }, statusText),
           !gatewayOk && installed ? h("button", {
             type: "button",
             onClick: startWorkbench,
             disabled: busy,
             style: primaryButtonStyle,
-          }, busy ? "正在启动…" : "启动工作台") : null,
-          h("button", { type: "button", onClick: () => setNonce((value) => value + 1), style: buttonStyle }, "刷新"),
-          h("button", { type: "button", onClick: toggleFullscreen, style: buttonStyle }, full ? "退出全屏" : "全屏"),
-          h("button", { type: "button", onClick: () => setDockOpen((value) => !value), style: { ...buttonStyle, borderColor: dockOpen ? "#2f9c8c" : undefined } }, dockOpen ? "收起对话" : "对话"),
+          }, busy ? tr("bar.starting") : tr("bar.start")) : null,
+          h("button", { type: "button", onClick: () => setNonce((value) => value + 1), style: buttonStyle }, tr("bar.refresh")),
+          h("button", { type: "button", onClick: toggleFullscreen, style: buttonStyle }, full ? tr("bar.exitFullscreen") : tr("bar.fullscreen")),
+          h("button", { type: "button", onClick: () => setDockOpen((value) => !value), style: { ...buttonStyle, borderColor: dockOpen ? "var(--dsw-alias-brand-primary)" : undefined } }, dockOpen ? tr("bar.collapseDock") : tr("bar.openDock")),
           h("a", {
             href: PANEL_URL,
             target: "_blank",
             rel: "noreferrer",
-            style: { ...buttonStyle, textDecoration: "none", color: "#7fc9bd" },
-          }, "新窗口")
+            style: { ...buttonStyle, textDecoration: "none", color: "var(--dsw-alias-link)" },
+          }, tr("bar.newWindow"))
         ),
         h("div", {
           style: { position: "relative", flex: 1, minHeight: 0, display: "flex", minWidth: 0 },
@@ -712,9 +873,9 @@ window.__ModuleLoader__.load({
             h("iframe", {
               key: nonce,
               src: PANEL_URL,
-              title: "无界画布",
+              title: tr("app.title"),
               allow: "clipboard-read; clipboard-write; fullscreen",
-              style: { position: "absolute", inset: 0, width: "100%", height: "100%", border: 0, background: "#0a0e13" },
+              style: { position: "absolute", inset: 0, width: "100%", height: "100%", border: 0, background: "var(--dsw-alias-bg-base)" },
             }),
             showCover ? h("div", {
               style: {
@@ -725,7 +886,7 @@ window.__ModuleLoader__.load({
                 alignItems: "center",
                 justifyContent: "center",
                 padding: 24,
-                background: "rgba(5,8,11,.86)",
+                background: "var(--dsw-alias-bg-mask-1)",
                 backdropFilter: "blur(4px)",
               },
             },
@@ -734,38 +895,38 @@ window.__ModuleLoader__.load({
                   width: 460,
                   maxWidth: "90%",
                   padding: "28px 30px",
-                  border: "1px solid #1e2833",
+                  border: "1px solid var(--dsw-alias-border-l1)",
                   borderRadius: 16,
-                  background: "#0f151d",
-                  boxShadow: "0 20px 60px rgba(0,0,0,.45)",
+                  background: "var(--dsw-alias-bg-overlay)",
+                  
                 },
               },
-                h("div", { style: { fontSize: 12, letterSpacing: 2, color: "#8593a5", marginBottom: 10 } }, "无界画布"),
-                h("h2", { style: { margin: "0 0 10px", fontSize: 20 } }, installed ? "本机工作台未启动" : "未找到无界工作台"),
-                h("p", { style: { margin: "0 0 12px", color: "#9aa6b8", fontSize: 13, lineHeight: 1.8 } },
+                h("div", { style: { fontSize: 12, letterSpacing: 2, color: "var(--dsw-alias-label-tertiary)", marginBottom: 10 } }, tr("app.title")),
+                h("h2", { style: { margin: "0 0 10px", fontSize: 20 } }, installed ? tr("bar.notStarted") : tr("cover.notFound")),
+                h("p", { style: { margin: "0 0 12px", color: "var(--dsw-alias-label-secondary)", fontSize: 13, lineHeight: 1.8 } },
                   installed
-                    ? "无界画布需要本机网关和 ComfyUI。启动会运行你已安装的工作台（含 ComfyUI），不会重复安装。"
-                    : `没有找到工作台目录：${status && status.workbenchRoot ? status.workbenchRoot : "—"}。请先安装，或在插件配置里填写 workbenchRoot。`
+                    ? tr("cover.bodyInstalled")
+                    : tr("cover.bodyMissing", { root: status && status.workbenchRoot ? status.workbenchRoot : "—" })
                 ),
-                launcherOk ? h("p", { style: { margin: "0 0 16px", color: "#7fc9bd", fontSize: 12 } }, "检测到启动器已在运行，可直接启动画布。") : null,
-                startError ? h("p", { style: { margin: "0 0 12px", color: "#f08a7e", fontSize: 12 } }, startError) : null,
+                launcherOk ? h("p", { style: { margin: "0 0 16px", color: "var(--dsw-alias-link)", fontSize: 12 } }, tr("cover.launcherOk")) : null,
+                startError ? h("p", { style: { margin: "0 0 12px", color: "var(--dsw-alias-state-error-primary)", fontSize: 12 } }, startError) : null,
                 h("div", { style: { display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" } },
                   installed ? h("button", {
                     type: "button",
                     onClick: startWorkbench,
                     disabled: busy,
                     style: primaryButtonStyle,
-                  }, busy ? "正在启动…" : "启动本机工作台") : null,
+                  }, busy ? tr("bar.starting") : tr("cover.startLocal")) : null,
                   h("button", {
                     type: "button",
                     onClick: () => setDismissed(true),
                     style: buttonStyle,
-                  }, "仅浏览画布")
+                  }, tr("cover.browseOnly"))
                 ),
-                h("div", { style: { marginTop: 14, fontSize: 11, color: "#5c6a7a", lineHeight: 1.7 } },
-                  "启动后会自动检测网关；ComfyUI 准备好后即可生成。",
+                h("div", { style: { marginTop: 14, fontSize: 11, color: "var(--dsw-alias-label-tertiary)", lineHeight: 1.7 } },
+                  tr("cover.footDetect"),
                   h("br", null),
-                  "本页画布数据与浏览器里直接打开的画布互不相通（不同源），传输请用画布内的导入/导出。"
+                  tr("cover.footSync")
                 )
               )
             ) : null
@@ -781,6 +942,14 @@ window.__ModuleLoader__.load({
 
     function apply(ctx) {
       runtimeCtx = ctx;
+      try {
+        if (ctx.locale && typeof ctx.locale.bind === "function") {
+          translateFn = ctx.locale.bind(LOCALE_NS);
+          ctx.effect(() => ctx.locale.register(LOCALE_NS, STRINGS));
+        }
+      } catch (error) {
+        console.warn("[dsh-wujie-bridge] locale registration failed", error && error.message ? error.message : error);
+      }
       try {
         if (typeof ctx.inject === "function") {
           ctx.inject(["remote.speech"], (scope) => {
@@ -798,15 +967,17 @@ window.__ModuleLoader__.load({
       ctx.slots.inject("main", () => ctx.slots.register({
         name: "main",
         key: MAIN_ID,
+        locale: LOCALE_NS,
       }, WujiePage));
       ctx.slots.inject("sidebar.panellist", () => ctx.slots.register({
         name: "sidebar.panellist",
         id: MAIN_ID,
         order: 30,
-        label: () => "无界画布",
+        locale: LOCALE_NS,
+        label: () => tr("app.title"),
       }, WujieIcon));
     }
 
-    return { inject: ["slots", "sessions", "remote"], apply };
+    return { inject: ["slots", "sessions", "remote", "locale"], apply };
   },
 });

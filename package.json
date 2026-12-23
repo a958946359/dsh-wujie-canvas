@@ -1,8 +1,8 @@
 {
   "name": "dsh-wujie-bridge",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "private": true,
-  "description": "Wujie Canvas (无界画布) in DeepSeek Harness: embedded sidebar canvas page, right-side DSH chat dock with official voice input and auto-scroll; wujie_* tools are thin forwarders to the Wujie canvas-agent plugin gateway.",
+  "description": "Wujie Canvas (无界画布) in DeepSeek Harness: embedded sidebar canvas page, DSH-themed right-side chat dock with locale, official voice input and auto-scroll; wujie_* tools are thin forwarders to the Wujie canvas-agent plugin gateway.",
   "type": "module",
   "exports": {
     ".": "./index.js",
@@ -11,6 +11,7 @@
     "./icon": "./icon.svg"
   },
   "files": [
+    "LICENSE",
     "index.js",
     "canvas-host.js",
     "client.js",
@@ -34,6 +35,7 @@
       "immediately": true,
       "inject": [
         "@deepseek-ai/dsh-api-remotes",
+        "@deepseek-ai/dsh-client-locale",
         "@deepseek-ai/dsh-client-ui-conversation",
         "@deepseek-ai/dsh-client-ui-layout"
       ]

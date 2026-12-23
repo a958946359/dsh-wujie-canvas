@@ -2,13 +2,13 @@
 
 DeepSeek Harness（DSH）插件：在 DSH 中嵌入无界画布页面，提供右侧对话面板、官方语音输入入口，并把 7 个无界画布工具转发给无界画布里的 **画布代理与同步** 插件（`canvas-agent` v2.0.x）执行。
 
-> 版本：1.3.0（薄连接版）。DSH 侧保留界面、工具声明与参数渲染；实际的生图、编辑、视频生成、任务队列和画布节点回写由无界画布插件负责。
+> 版本：1.4.0（DSH skill 规范化版）。DSH 侧保留界面、工具声明与参数渲染；实际的生图、编辑、视频生成、任务队列和画布节点回写由无界画布插件负责。
 
 ## 功能
 
 - **无界画布嵌入页**：通过 DSH 左侧「无界画布」进入；画布页由本机服务器（默认 `127.0.0.1:8294`）提供，读取你本机安装的无界画布前端（`<workbenchRoot>\infinite-canvas\web\dist`），不打包旧版前端快照；`/gateway/*`、`/api/*`、`/v1/*`、`/files/*` 同源代理到本机网关。
-- **右侧 DSH 对话面板**：在嵌入页右侧显示当前 DSH 会话、可切换会话、直接发送/停止/清空输入；助手流式输出时自动滚动跟随到底部（监听内容变化并等待排版完成）。
-- **官方语音输入**：输入框右侧竖排「发送」+ 圆形麦克风按钮；使用 DSH 官方 `ctx.remote.speech.transcribe`，识别文本自动追加到输入框草稿。
+- **右侧 DSH 对话面板**：在嵌入页右侧显示当前 DSH 会话、可切换会话、直接发送/停止/清空输入；助手流式输出时自动滚动跟随到底部（监听内容变化并等待排版完成）。面板使用 DSH 主题 token（`--dsw-alias-*`），文案通过 DSH Client locale 注册的中英文 namespace 渲染，并随 DSH 语言切换。
+- **官方语音输入**：输入框右侧竖排「发送」+ 圆形麦克风按钮；使用 DSH 官方 `ctx.remote.speech.transcribe`，识别文本自动追加到输入框草稿。按钮文案和状态提示同样走 DSH locale 与主题 token。
 - **无界画布工具（薄转发）**：DSH 模型仍看到与原来一致的 7 个工具，但 `execute` 只向画布插件网关 `POST /api/plugins/canvas-agent/tools/execute` 转发工具名和参数：
   - `wujie_list_models`
   - `wujie_model_schema`
@@ -20,6 +20,14 @@ DeepSeek Harness（DSH）插件：在 DSH 中嵌入无界画布页面，提供�
 - **画布生命周期工具**：`wujie_canvas_status`、`wujie_canvas_deploy_check`、`wujie_canvas_start`（来自 `canvas-host.js`）。
 
 配套的无界画布插件仓库：**wujie-canvas-agent-sync**（`canvas-agent` v2.0.x）。如果无界画布中没有安装/启用该插件，DSH 里的工具会明确提示未找到工具执行接口。
+
+## 按 DSH 插件 skill 的实现说明
+
+- **包/清单**：package name、bundle patch 行名和 Client factory id 均为 `dsh-wujie-bridge`（仓库名可不同），保持已安装 profile 的链接依赖可用。`exports` 导出 `.`、`./client`、`./locale/*.json`、`./icon`；`files` 包含全部运行时文件、patch、locale、README、LICENSE 与来源说明；`engines.dsh` 为 `^0.3.0-rc.4`，对应运行中的 DSH `0.3.0-rc.4`。
+- **显示元数据**：`locale/en.json`、`locale/zh.json` 提供 `meta.title` 与 `meta.description`，说明入口位置、功能、依赖、限制和关闭影响；不声明 `meta.detail`，让插件详情页使用本 README。图标 `icon.svg` 为仓库内自绘/已有的资源。
+- **宿主/客户端边界**：`index.js` 仍是 DSH Host 插件导出（`name` + `inject` + `apply`，不使用 default export），工具注册、slot 注册、locale 字典和语音 Remote 订阅都通过 `ctx.effect`/`ctx.slots.inject`/`ctx.inject` 管理清理。工具转发接口地址、输出路径和超时均由配置或网关返回驱动。
+- **界面合规范围与例外**：skill 建议 DSH 插件页面用原生 React slot 与主题 token，不建议由 Host 提供 HTML 再用 iframe 嵌入。本插件为了保留你现在使用的无界画布工作台和全部画布插件，**画布主体仍是 iframe 加载无界画布前端**（它属于无界画布自己的界面，不接收 DSH 主题/locale，这是已知且有意保留的例外）；DSH 自己实现的工具栏、状态条、离线启动封面、右侧对话面板、输入框、发送与语音按钮全部使用 DSH 主题 token 和 locale 字典。若将来要完全去掉 iframe，需要把画布整体重写成 DSH 原生 UI，不在本插件的范围内。
+- **不引入 Harness Client 包**：`client.js` 只通过模块加载器 `require("react")`，不 `require('@deepseek-ai/dsh-client-ui-primitives')` 或其他 Client 包；控件为自绘/自实现。
 
 ## 安装
 
@@ -59,7 +67,7 @@ DeepSeek Harness（DSH）插件：在 DSH 中嵌入无界画布页面，提供�
 | 文件 | 说明 |
 |---|---|
 | `index.js` | DSH Host 插件：7 个画布工具（schema + 渲染 + 薄转发）、画布生命周期工具、导出公共配置辅助 |
-| `client.js` | DSH 客户端插件：无界画布嵌入页、右侧对话面板、自动滚动、官方语音输入按钮 |
+| `client.js` | DSH 客户端插件：无界画布嵌入页、DSH 主题对话面板、自动滚动、官方语音输入按钮、中英文 locale 字典 |
 | `canvas-host.js` | 本机画布服务器（8294 等）和生命周期工具，来源于 MIT 的 `dsh-wujie-canvas` 并适配 DSH 0.3.x |
 | `cordis.patch.yml` | DSH bundle 配置示例（仓库中为脱敏占位） |
 | `locale/`、`icon.svg` | 插件语言/图标 |
