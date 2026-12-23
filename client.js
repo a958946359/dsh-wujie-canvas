@@ -214,7 +214,18 @@ window.__ModuleLoader__.load({
 
     function splitReminderText(rawText) {
       const reminders = [];
-      const visible = String(rawText || "").replace(/<system-reminder\b[^>]*>[\s\S]*?<\/system-reminder>/gi, (match) => {
+      let source = String(rawText || "");
+      const trimmed = source.trim();
+      // Mnemon injects standalone snapshots and view tool/route/availability lines as context blocks.
+      if (/^MNEMON (?:RUNTIME MEMORY SNAPSHOT(?:\n|$)|VIEW TOOLS \(|VIEW ROUTES \(|VIEW AVAILABILITY \()/.test(trimmed)) {
+        if (trimmed) reminders.push(trimmed);
+        return { text: "", reminders };
+      }
+      const visible = source.replace(/^MNEMON VIEW (?:TOOLS|ROUTES|AVAILABILITY)[^\n]*(?:\n|$)/gm, (match) => {
+        const line = String(match || "").trim();
+        if (line) reminders.push(line);
+        return "";
+      }).replace(/<system-reminder\b[^>]*>[\s\S]*?<\/system-reminder>/gi, (match) => {
         const text = String(match || "").trim();
         if (text) reminders.push(text);
         return "";
