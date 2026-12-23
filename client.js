@@ -15,6 +15,9 @@ window.__ModuleLoader__.load({
         "app.title": "无界画布",
         "content.image": "[图片]",
         "content.toolCall": "[调用工具 {name}]",
+        "tool.group": "已折叠 {count} 次工具调用",
+        "tool.expand": "展开查看工具调用",
+        "tool.collapse": "收起工具调用",
         "err.unknown": "未知错误",
         "err.audioUnsupported": "当前环境不支持音频处理",
         "err.emptyAudio": "录音内容为空",
@@ -87,6 +90,9 @@ window.__ModuleLoader__.load({
         "app.title": "Wujie Canvas",
         "content.image": "[Image]",
         "content.toolCall": "[Tool call {name}]",
+        "tool.group": "{count} tool calls hidden",
+        "tool.expand": "Show tool calls",
+        "tool.collapse": "Hide tool calls",
         "err.unknown": "Unknown error",
         "err.audioUnsupported": "Audio processing is not supported in this environment",
         "err.emptyAudio": "The recording is empty",
@@ -200,17 +206,18 @@ window.__ModuleLoader__.load({
       return null;
     }
 
-    function textFromContent(content) {
-      if (typeof content === "string") return content;
-      if (!Array.isArray(content)) return "";
+    function parseMessageContent(content) {
+      if (typeof content === "string") return { text: content.trim(), tools: [] };
+      if (!Array.isArray(content)) return { text: "", tools: [] };
       const parts = [];
+      const tools = [];
       for (const block of content) {
         if (!block || typeof block !== "object") continue;
         if (block.type === "text" && typeof block.text === "string" && block.text.trim()) parts.push(block.text);
         else if (block.type === "image") parts.push(tr("content.image"));
-        else if (block.type === "tool-call") parts.push(tr("content.toolCall", { name: block.name || "?" }));
+        else if (block.type === "tool-call") tools.push(block.name || "?");
       }
-      return parts.join("\n").trim();
+      return { text: parts.join("\n").trim(), tools };
     }
 
     function extractMessages(eventWindow) {
@@ -222,12 +229,19 @@ window.__ModuleLoader__.load({
         const ev = entry.event;
         if (ev.type === "user/message") {
           const message = ev.data;
-          const text = textFromContent(message && message.content);
+          const text = parseMessageContent(message && message.content).text;
           if (text) out.push({ key: String(ev.seq !== undefined ? ev.seq : "u" + i), role: "user", text });
         } else if (ev.type === "assistant/message") {
           const message = ev.data && ev.data.message;
-          const text = textFromContent(message && message.content);
-          if (text) out.push({ key: String(ev.seq !== undefined ? ev.seq : "a" + i), role: "assistant", text });
+          const parsed = parseMessageContent(message && message.content);
+          if (parsed.text || parsed.tools.length > 0) {
+            out.push({
+              key: String(ev.seq !== undefined ? ev.seq : "a" + i),
+              role: "assistant",
+              text: parsed.text,
+              tools: parsed.tools,
+            });
+          }
         }
       }
       return out.slice(-60);
@@ -313,6 +327,7 @@ window.__ModuleLoader__.load({
       const [actionError, setActionError] = React.useState("");
       const [voiceState, setVoiceState] = React.useState("idle");
       const [voiceError, setVoiceError] = React.useState("");
+      const [openTools, setOpenTools] = React.useState({});
       const bindingRef = React.useRef(null);
       const scrollerRef = React.useRef(null);
       const voiceRef = React.useRef(null);
@@ -366,9 +381,30 @@ window.__ModuleLoader__.load({
         };
       }, [sessionId]);
 
+      React.useEffect(() => { setOpenTools({}); }, [sessionId]);
+
       const messages = React.useMemo(() => extractMessages(load.eventWindow), [load.eventWindow]);
+      const displayItems = React.useMemo(() => {
+        const items = [];
+        let group = null;
+        for (const message of messages) {
+          const toolOnly = message.role === "assistant" && !message.text && Array.isArray(message.tools) && message.tools.length > 0;
+          if (toolOnly) {
+            if (!group) {
+              group = { kind: "toolGroup", key: "tool-group-" + message.key, count: 0, tools: [] };
+              items.push(group);
+            }
+            group.count += message.tools.length;
+            group.tools.push(...message.tools);
+          } else {
+            group = null;
+            items.push({ ...message, kind: "message" });
+          }
+        }
+        return items;
+      }, [messages]);
       const running = Boolean(load.snapshot && load.snapshot.running);
-      const messagesSignature = messages.length + "|" + messages.reduce((sum, item) => sum + String(item.text || "").length, 0);
+      const messagesSignature = messages.length + "|" + messages.reduce((sum, item) => sum + String(item.text || "").length + (Array.isArray(item.tools) ? item.tools.length * 16 : 0), 0);
 
       React.useEffect(() => {
         const el = scrollerRef.current;
@@ -587,6 +623,54 @@ window.__ModuleLoader__.load({
       });
       if (sessionId && !rows.some((row) => row.id === sessionId)) rows.unshift({ id: sessionId, title: tr("session.current") });
 
+      const toggleTools = (key) => {
+        setOpenTools((prev) => ({ ...prev, [key]: !prev[key] }));
+      };
+      const toolToggle = (key, count) => {
+        const expanded = Boolean(openTools[key]);
+        return h("button", {
+          type: "button",
+          "aria-expanded": expanded,
+          title: expanded ? tr("tool.collapse") : tr("tool.expand"),
+          onClick: () => toggleTools(key),
+          style: {
+            display: "inline-flex",
+            alignItems: "center",
+            gap: 6,
+            padding: "2px 7px",
+            border: "1px solid var(--dsw-alias-border-l1)",
+            borderRadius: 8,
+            background: "var(--dsw-alias-bg-layer-2)",
+            color: "var(--dsw-alias-label-secondary)",
+            cursor: "pointer",
+            fontSize: 11.5,
+            lineHeight: 1.5,
+            fontFamily: "inherit",
+            whiteSpace: "normal",
+          },
+        },
+          h("span", { "aria-hidden": true }, expanded ? "▾" : "▸"),
+          h("span", null, tr("tool.group", { count }))
+        );
+      };
+      const toolList = (key, tools) => {
+        if (!openTools[key]) return null;
+        return h("div", { style: { display: "flex", flexDirection: "column", gap: 4, marginTop: 4 } },
+          tools.map((name, index) => h("div", {
+            key: key + "-tool-" + index,
+            style: {
+              padding: "4px 8px",
+              borderRadius: 8,
+              background: "var(--dsw-alias-bg-base)",
+              border: "1px solid var(--dsw-alias-border-l1)",
+              color: "var(--dsw-alias-label-secondary)",
+              fontSize: 12,
+              whiteSpace: "normal",
+            },
+          }, tr("content.toolCall", { name })))
+        );
+      };
+
       return h("div", {
         style: {
           width: 360,
@@ -623,22 +707,41 @@ window.__ModuleLoader__.load({
           !load.error && messages.length === 0 && load.ready
             ? h("div", { style: { color: "var(--dsw-alias-label-tertiary)", fontSize: 12, lineHeight: 1.8 } }, tr("chat.empty"))
             : null,
-          messages.map((message) => h("div", {
-            key: message.key,
-            style: {
-              alignSelf: message.role === "user" ? "flex-end" : "flex-start",
-              maxWidth: "94%",
-              padding: "8px 10px",
-              borderRadius: 10,
-              background: message.role === "user" ? "var(--dsw-alias-bg-layer-2)" : "var(--dsw-alias-bg-base)",
-              color: "var(--dsw-alias-label-primary)",
-              fontSize: 12.5,
-              lineHeight: 1.65,
-              whiteSpace: "pre-wrap",
-              wordBreak: "break-word",
-              border: "1px solid " + (message.role === "user" ? "var(--dsw-alias-border-l2)" : "var(--dsw-alias-border-l1)"),
+          displayItems.map((item) => {
+            if (item.kind === "toolGroup") {
+              return h("div", {
+                key: item.key,
+                style: { alignSelf: "flex-start", maxWidth: "94%" },
+              },
+                toolToggle(item.key, item.count),
+                toolList(item.key, item.tools)
+              );
+            }
+            const message = item;
+            const hasTools = Array.isArray(message.tools) && message.tools.length > 0;
+            return h("div", {
+              key: message.key,
+              style: {
+                alignSelf: message.role === "user" ? "flex-end" : "flex-start",
+                maxWidth: "94%",
+                padding: "8px 10px",
+                borderRadius: 10,
+                background: message.role === "user" ? "var(--dsw-alias-bg-layer-2)" : "var(--dsw-alias-bg-base)",
+                color: "var(--dsw-alias-label-primary)",
+                fontSize: 12.5,
+                lineHeight: 1.65,
+                whiteSpace: "pre-wrap",
+                wordBreak: "break-word",
+                border: "1px solid " + (message.role === "user" ? "var(--dsw-alias-border-l2)" : "var(--dsw-alias-border-l1)"),
+              },
             },
-          }, message.text)),
+              message.text ? message.text : null,
+              hasTools ? h("div", { style: { marginTop: message.text ? 6 : 0 } },
+                toolToggle(message.key, message.tools.length),
+                toolList(message.key, message.tools)
+              ) : null
+            );
+          }),
           running ? h("div", { style: { color: "var(--dsw-alias-state-business-primary)", fontSize: 12, padding: "4px 2px" } }, tr("chat.thinking")) : null,
           load.error ? h("div", { style: { color: "var(--dsw-alias-state-error-primary)", fontSize: 12, lineHeight: 1.7, marginTop: "auto" } }, load.error) : null,
           actionError ? h("div", { style: { color: "var(--dsw-alias-state-error-primary)", fontSize: 12, lineHeight: 1.7 } }, actionError) : null
