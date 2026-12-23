@@ -1,21 +1,17 @@
 /**
  * Wujie Canvas (无界画布) tool bridge for DeepSeek Harness.
  *
- * DSH stays the only Agent: these Host tools call the local Wujie Canvas gateway
- * (http://127.0.0.1:8190 by default) directly, so the canvas's own built-in
- * assistant plugin is not needed. Nothing here starts or stops the workbench.
+ * DSH stays the only Agent. This Host half keeps the sidebar/canvas UI, the
+ * static tool declarations/renderers and a thin transport to the Wujie
+ * canvas-agent plugin gateway. Actual generation, editing, video supervision,
+ * toolkit adapters, task persistence and canvas write-back live in that plugin.
+ * Nothing here starts or stops the workbench.
  *
- * Endpoints used (Wujie Canvas v1.0.4 gateway):
- * - GET  /health                         gateway probe
- * - GET  /api/agreement                  protocol version + sha256
- * - GET  /api/workflows/:id/schema       workflow parameter definitions
- * - GET  /v1/models                      available image/video models (consent-gated)
- * - POST /v1/images/generations          synchronous text-to-image (JSON)
- * - POST /v1/images/edits                synchronous image editing (multipart)
- * - POST /v1/videos                      asynchronous video submission (multipart)
- * - GET  /v1/videos/:id                  task status
- * - GET  /v1/videos/:id/content          finished video bytes
- * - POST /v1/videos/:id/cancel           cancel a task
+ * Host-side endpoints used:
+ * - GET  /health                             gateway discovery/probe
+ * - GET  /api/agreement                      protocol version + sha256
+ * - POST /api/plugins/canvas-agent/tools/execute   thin tool forwarding
+ * - canvas-agent job/media endpoints         progress and result write-back
  *
  * No @deepseek-ai package is imported: a locally linked Host-only bundle has no
  * Harness packages in its own node_modules. Tool definitions therefore use plain
@@ -24,10 +20,9 @@
  * @module dsh-wujie-bridge
  */
 
-import { randomBytes } from 'node:crypto'
 import { readFileSync } from 'node:fs'
-import { mkdir, readFile, stat, writeFile } from 'node:fs/promises'
-import { basename, extname, join, resolve as resolvePath } from 'node:path'
+import { readFile } from 'node:fs/promises'
+import { basename, join, resolve as resolvePath } from 'node:path'
 import { tmpdir } from 'node:os'
 import { installCanvas } from './canvas-host.js'
 
@@ -53,39 +48,6 @@ const DEFAULTS = {
   // recorded by Wujie Canvas in comfyui-gateway/data/agreement-consent.json.
   clientId: '',
 }
-
-const MIME_EXT = new Map([
-  ['image/png', 'png'],
-  ['image/jpeg', 'jpg'],
-  ['image/jpg', 'jpg'],
-  ['image/webp', 'webp'],
-  ['image/gif', 'gif'],
-  ['image/avif', 'avif'],
-  ['video/mp4', 'mp4'],
-  ['video/webm', 'webm'],
-  ['video/quicktime', 'mov'],
-  ['video/x-matroska', 'mkv'],
-  ['video/ogg', 'ogv'],
-])
-
-const EXT_MIME = new Map([
-  ['png', 'image/png'],
-  ['jpg', 'image/jpeg'],
-  ['jpeg', 'image/jpeg'],
-  ['webp', 'image/webp'],
-  ['gif', 'image/gif'],
-  ['avif', 'image/avif'],
-  ['bmp', 'image/bmp'],
-  ['mp4', 'video/mp4'],
-  ['webm', 'video/webm'],
-  ['mov', 'video/quicktime'],
-  ['mkv', 'video/x-matroska'],
-  ['ogv', 'video/ogg'],
-  ['wav', 'audio/wav'],
-  ['mp3', 'audio/mpeg'],
-  ['flac', 'audio/flac'],
-  ['m4a', 'audio/mp4'],
-])
 
 const VIDEO_TERMINAL = new Set(['completed', 'failed', 'cancelled'])
 
@@ -132,72 +94,6 @@ function gatewayAtStartup(settings) {
   return ''
 }
 
-function textArg(value, field, { required = true, max = 20000 } = {}) {
-  if (value === undefined || value === null) {
-    if (!required) return undefined
-    throw new Error(`缺少参数 \`${field}\``)
-  }
-  if (typeof value !== 'string') throw new Error(`参数 \`${field}\` 必须是字符串`)
-  const text = value.trim()
-  if (!text && required) throw new Error(`参数 \`${field}\` 不能为空`)
-  if (text.length > max) throw new Error(`参数 \`${field}\` 过长（最多 ${max} 字符）`)
-  return text || undefined
-}
-
-function objectArg(value, field) {
-  if (value === undefined || value === null) return undefined
-  let result = value
-  if (typeof result === 'string') {
-    try {
-      result = JSON.parse(result)
-    } catch {
-      throw new Error(`参数 \`${field}\` 必须是 JSON 对象（或 JSON 对象字符串）`)
-    }
-  }
-  if (!isPlainObject(result)) throw new Error(`参数 \`${field}\` 必须是 JSON 对象`)
-  return result
-}
-
-function integerArg(value, field, { min = 1, max = 100 } = {}) {
-  if (value === undefined || value === null) return undefined
-  const number = Number(value)
-  if (!Number.isInteger(number)) throw new Error(`参数 \`${field}\` 必须是整数`)
-  if (number < min || number > max) throw new Error(`参数 \`${field}\` 必须在 ${min}–${max} 之间`)
-  return number
-}
-
-function sizeArg(value) {
-  if (value === undefined || value === null || value === '') return undefined
-  if (typeof value !== 'string') throw new Error('参数 `size` 必须是 "宽x高" 字符串，例如 "1024x1024"')
-  const match = value.trim().match(/^(\d+)\s*[xX]\s*(\d+)$/)
-  if (!match) throw new Error('参数 `size` 必须是 "宽x高" 字符串，例如 "1024x1024"')
-  const width = Number(match[1])
-  const height = Number(match[2])
-  if (width <= 0 || height <= 0) throw new Error('参数 `size` 的宽高必须为正数')
-  return `${width}x${height}`
-}
-
-function waitSecondsArg(value, field = 'waitSeconds', fallback = 0) {
-  if (value === undefined || value === null) return fallback
-  const number = Number(value)
-  if (!Number.isFinite(number) || number < 0) throw new Error(`参数 \`${field}\` 必须是非负数秒`)
-  return Math.min(180, Math.floor(number))
-}
-
-function shortText(value, max = 180) {
-  const text = String(value ?? '').replace(/\s+/g, ' ').trim()
-  return text.length > max ? `${text.slice(0, max - 1)}…` : text
-}
-
-function slugTime(date = new Date()) {
-  const pad = (n) => String(n).padStart(2, '0')
-  return `${date.getFullYear()}${pad(date.getMonth() + 1)}${pad(date.getDate())}-${pad(date.getHours())}${pad(date.getMinutes())}${pad(date.getSeconds())}`
-}
-
-function randomTag() {
-  return randomBytes(2).toString('hex')
-}
-
 function trimmedBase(value) {
   let text = String(value || '').trim()
   if (!text) return ''
@@ -206,49 +102,8 @@ function trimmedBase(value) {
   return text
 }
 
-function mimeForPath(filePath) {
-  const ext = extname(filePath).replace(/^\./, '').toLowerCase()
-  return EXT_MIME.get(ext) || 'application/octet-stream'
-}
-
-function mimeOfExtension(ext) {
-  return EXT_MIME.get(String(ext || '').replace(/^\./, '').toLowerCase()) || ''
-}
-
-function extensionOfMime(mime) {
-  const clean = String(mime || '').split(';')[0].trim().toLowerCase()
-  return MIME_EXT.get(clean) || ''
-}
-
-function extensionOfUrl(url) {
-  try {
-    const ext = extname(new URL(url, 'http://local.invalid').pathname).slice(1).toLowerCase()
-    return /^[a-z0-9]{2,5}$/.test(ext) ? ext : ''
-  } catch {
-    return ''
-  }
-}
-
 function jsonRender(value) {
   return [{ type: 'text', text: JSON.stringify(value, null, 2) }]
-}
-
-function sleep(ms, signal) {
-  return new Promise((resolvePromise, rejectPromise) => {
-    if (signal?.aborted) {
-      rejectPromise(new Error('请求已取消'))
-      return
-    }
-    const onAbort = () => {
-      clearTimeout(timer)
-      rejectPromise(new Error('请求已取消'))
-    }
-    const timer = setTimeout(() => {
-      signal?.removeEventListener('abort', onAbort)
-      resolvePromise()
-    }, ms)
-    signal?.addEventListener('abort', onAbort, { once: true })
-  })
 }
 
 // ---------------------------------------------------------------------------
@@ -409,213 +264,13 @@ async function consentHeaders(base, settings, signal) {
   }
 }
 
-async function fetchModels(base, settings, signal) {
-  const headers = await consentHeaders(base, settings, signal)
-  const payload = await requestJson(base, '/v1/models', { headers, timeoutMs: 30000, signal })
-  return Array.isArray(payload?.data) ? payload.data : []
-}
-
-function compactModel(model) {
-  const meta = model.metadata || {}
-  const labels = meta.variantLabels && typeof meta.variantLabels === 'object' ? meta.variantLabels : {}
-  const modes = (Array.isArray(meta.variantModes) ? meta.variantModes : Object.keys(labels))
-    .map((mode) => (labels[mode] ? `${mode}（${labels[mode]}）` : String(mode)))
-  const params = (Array.isArray(meta.parameters) ? meta.parameters : [])
-    .map((parameter) => parameter?.key)
-    .filter((key) => typeof key === 'string' && key.length > 0)
-  const row = {
-    id: model.id,
-    type: meta.type || 'unknown',
-    label: meta.label || model.id,
-    params,
-  }
-  if (modes.length > 0) row.modes = modes
-  if (meta.description) row.description = shortText(meta.description, 220)
-  if (meta.pickerHidden === true) row.pickerHidden = true
-  return row
-}
-
 // ---------------------------------------------------------------------------
 // File helpers
 // ---------------------------------------------------------------------------
 
-async function localFilesArg(value, field, { max = 8 } = {}) {
-  if (value === undefined || value === null) return []
-  const list = typeof value === 'string' ? [value] : value
-  if (!Array.isArray(list)) throw new Error(`参数 \`${field}\` 必须是字符串数组（本地文件路径）`)
-  if (list.length > max) throw new Error(`参数 \`${field}\` 最多 ${max} 个文件`)
-  const result = []
-  for (const item of list) {
-    if (typeof item !== 'string' || !item.trim()) throw new Error(`参数 \`${field}\` 的每一项都必须是非空路径字符串`)
-    const path = resolvePath(item.trim())
-    let info
-    try {
-      info = await stat(path)
-    } catch {
-      throw new Error(`文件不存在或无法访问：${path}`)
-    }
-    if (!info.isFile()) throw new Error(`不是普通文件：${path}`)
-    result.push(path)
-  }
-  return result
-}
-
-async function addFileToForm(form, field, filePath, signal) {
-  if (signal?.aborted) throw new Error('请求已取消')
-  let data
-  try {
-    data = await readFile(filePath)
-  } catch (error) {
-    throw new Error(`读取文件失败：${filePath}（${error.message}）`)
-  }
-  const type = mimeForPath(filePath)
-  form.append(field, new Blob([data], { type }), basename(filePath))
-}
-
-async function downloadResult(base, settings, headers, urlOrPath, signal) {
-  const absolute = new URL(urlOrPath, `${base}/`).href
-  const sameOrigin = new URL(absolute).origin === new URL(base).origin
-  const response = await fetchOrThrow(
-    absolute,
-    { headers: sameOrigin ? { ...headers } : {}, redirect: 'follow' },
-    { base, timeoutMs: settings.downloadTimeoutMs, signal },
-  )
-  if (!response.ok) {
-    const text = await response.text().catch(() => '')
-    const { message, code } = errorFromText(response.status, text)
-    throw new Error(`下载生成结果失败（HTTP ${response.status}）：${message}${code ? `（${code}）` : ''}`)
-  }
-  const bytes = Buffer.from(await response.arrayBuffer())
-  const mime = String(response.headers.get('content-type') || '').split(';')[0].trim().toLowerCase()
-  const urlExt = extensionOfUrl(absolute)
-  return { bytes, mime, urlExt }
-}
-
-async function saveImagePayload(base, settings, headers, payload, signal) {
-  const items = Array.isArray(payload?.data) ? payload.data : []
-  if (items.length === 0) throw new Error('无界画布网关没有返回图片')
-  await mkdir(settings.outputDir, { recursive: true })
-  const stamp = slugTime()
-  const saved = []
-  for (let index = 0; index < items.length; index += 1) {
-    const item = items[index] || {}
-    if (typeof item.url === 'string' && item.url) {
-      const { bytes, mime, urlExt } = await downloadResult(base, settings, headers, item.url, signal)
-      const ext = extensionOfMime(mime) || urlExt || 'png'
-      const path = join(settings.outputDir, `wujie-image-${stamp}-${index + 1}-${randomTag()}.${ext}`)
-      await writeFile(path, bytes)
-      saved.push({ path, bytes: bytes.length, mimeType: mime || mimeOfExtension(ext) || 'image/png' })
-    } else if (typeof item.b64_json === 'string' && item.b64_json) {
-      const bytes = Buffer.from(item.b64_json, 'base64')
-      const path = join(settings.outputDir, `wujie-image-${stamp}-${index + 1}-${randomTag()}.png`)
-      await writeFile(path, bytes)
-      saved.push({ path, bytes: bytes.length, mimeType: 'image/png' })
-    } else {
-      throw new Error(`第 ${index + 1} 张结果没有 url 或 b64_json`)
-    }
-  }
-  return saved
-}
-
-function existingVideoPath(settings, id) {
-  const safeId = String(id).replace(/[^A-Za-z0-9._-]/g, '_').slice(0, 80) || 'video'
-  return { safeId, dir: settings.outputDir }
-}
-
-async function findSavedVideo(settings, id) {
-  const { safeId, dir } = existingVideoPath(settings, id)
-  for (const ext of ['mp4', 'webm', 'mov', 'mkv', 'ogv']) {
-    const path = join(dir, `wujie-video-${safeId}.${ext}`)
-    try {
-      const info = await stat(path)
-      if (info.isFile() && info.size > 0) {
-        return { path, bytes: info.size, mimeType: mimeOfExtension(ext) || 'video/mp4' }
-      }
-    } catch {
-      // try the next extension
-    }
-  }
-  return null
-}
-
-async function saveVideoContent(base, settings, headers, id, signal) {
-  const existing = await findSavedVideo(settings, id)
-  if (existing) return existing
-  const { bytes, mime, urlExt } = await downloadResult(base, settings, headers, `/v1/videos/${encodeURIComponent(id)}/content`, signal)
-  if (bytes.length === 0) throw new Error('视频任务已完成，但下载到的文件是 0 字节')
-  await mkdir(settings.outputDir, { recursive: true })
-  const { safeId, dir } = existingVideoPath(settings, id)
-  const ext = extensionOfMime(mime) || urlExt || 'mp4'
-  const path = join(dir, `wujie-video-${safeId}.${ext}`)
-  await writeFile(path, bytes)
-  return { path, bytes: bytes.length, mimeType: mime || mimeOfExtension(ext) || 'video/mp4' }
-}
-
 // ---------------------------------------------------------------------------
 // Video task helpers
 // ---------------------------------------------------------------------------
-
-function snapshotOf(data, id) {
-  const snapshot = {
-    id: data?.id || id,
-    status: String(data?.status || 'unknown'),
-    progress: typeof data?.progress === 'number' ? data.progress : 0,
-  }
-  if (data?.phase) snapshot.phase = String(data.phase)
-  if (data?.steps && typeof data.steps === 'object') {
-    const step = data.steps.step ?? data.steps.current
-    const total = data.steps.total
-    if (step !== undefined) snapshot.step = Number(step) || 0
-    if (total !== undefined) snapshot.totalSteps = Number(total) || 0
-  }
-  if (data?.model) snapshot.model = String(data.model)
-  if (data?.error) {
-    snapshot.error = typeof data.error === 'string'
-      ? data.error
-      : (data.error.message || JSON.stringify(data.error))
-  }
-  const isoText = (value) => {
-    if (typeof value === 'number' && Number.isFinite(value)) return new Date(value * 1000).toISOString()
-    return String(value)
-  }
-  if (data?.created_at !== undefined && data?.created_at !== null) snapshot.createdAt = isoText(data.created_at)
-  if (data?.completed_at !== undefined && data?.completed_at !== null) snapshot.completedAt = isoText(data.completed_at)
-  return snapshot
-}
-
-async function readVideoSnapshot(base, settings, headers, id, signal) {
-  let data
-  try {
-    data = await requestJson(base, `/v1/videos/${encodeURIComponent(id)}`, { headers, timeoutMs: 30000, signal })
-  } catch (error) {
-    if (error?.status === 404) throw new Error(`视频任务不存在：${id}`)
-    throw error
-  }
-  const snapshot = snapshotOf(data, id)
-  if (snapshot.status === 'completed') {
-    const saved = await saveVideoContent(base, settings, headers, id, signal)
-    Object.assign(snapshot, saved)
-  }
-  return snapshot
-}
-
-async function waitForVideo(base, settings, headers, id, waitSeconds, signal, onSnapshot) {
-  const deadline = Date.now() + waitSeconds * 1000
-  let snapshot
-  for (;;) {
-    snapshot = await readVideoSnapshot(base, settings, headers, id, signal)
-    if (typeof onSnapshot === 'function') {
-      try { await onSnapshot(snapshot) } catch { /* progress report is best effort */ }
-    }
-    if (VIDEO_TERMINAL.has(snapshot.status)) break
-    if (Date.now() >= deadline) break
-    await sleep(Math.min(settings.pollIntervalMs, Math.max(0, deadline - Date.now())), signal)
-  }
-  if (snapshot.status === 'failed') {
-    return { ...snapshot }
-  }
-  return snapshot
-}
 
 // ---------------------------------------------------------------------------
 // Plugin registration
@@ -920,18 +575,6 @@ export function apply(ctx, config) {
       render: (_args, value) => jsonRender(value),
     },
     timeoutMs: 60000,
-    async execute(args = {}, exec = {}) {
-      if (args.type !== undefined && args.type !== 'image' && args.type !== 'video') {
-        throw new Error('参数 `type` 只能是 "image" 或 "video"')
-      }
-      const base = await resolveGateway(settings, exec.signal)
-      const models = await fetchModels(base, settings, exec.signal)
-      const rows = models
-        .filter((model) => args.includeHidden === true || model.metadata?.pickerHidden !== true)
-        .map(compactModel)
-        .filter((model) => !args.type || model.type === args.type)
-      return { count: rows.length, models: rows }
-    },
   })
 
   // ---- wujie_model_schema -------------------------------------------------
@@ -989,50 +632,6 @@ export function apply(ctx, config) {
       render: (_args, value) => jsonRender(value),
     },
     timeoutMs: 60000,
-    async execute(args = {}, exec = {}) {
-      const model = textArg(args.model, 'model', { max: 200 })
-      const base = await resolveGateway(settings, exec.signal)
-      const headers = await consentHeaders(base, settings, exec.signal)
-      const models = await fetchModels(base, settings, exec.signal)
-      const metadata = models.find((entry) => entry.id === model || entry.metadata?.workflowId === model)
-      let schemaPayload
-      try {
-        schemaPayload = await requestJson(base, `/api/workflows/${encodeURIComponent(model)}/schema`, { timeoutMs: 30000, signal: exec.signal })
-      } catch (error) {
-        throw new Error(`读取模型 ${model} 的参数定义失败：${error.message}（先用 wujie_list_models 确认可用模型 id）`)
-      }
-      const schema = schemaPayload?.schema || {}
-      const meta = metadata?.metadata || {}
-      const labels = meta.variantLabels || schema.variantLabels || {}
-      const modeKeys = Array.isArray(meta.variantModes) ? meta.variantModes : (Array.isArray(schema.variantModes) ? schema.variantModes : Object.keys(labels))
-      const modes = modeKeys.map((key) => ({ key, ...(labels[key] ? { label: String(labels[key]) } : {}) }))
-      const parameters = []
-      for (const parameter of Array.isArray(schema.parameters) ? schema.parameters : []) {
-        if (!parameter || !parameter.key) continue
-        const row = { key: parameter.key }
-        if (parameter.label !== undefined) row.label = String(parameter.label)
-        if (parameter.type !== undefined) row.type = String(parameter.type)
-        if (parameter.default !== undefined && parameter.default !== null) row.default = parameter.default
-        if (typeof parameter.min === 'number') row.min = parameter.min
-        if (typeof parameter.max === 'number') row.max = parameter.max
-        if (Array.isArray(parameter.options) && parameter.options.length > 0) {
-          row.options = parameter.options.slice(0, settings.maxSchemaOptions)
-          if (parameter.options.length > settings.maxSchemaOptions) row.optionsTruncated = parameter.options.length
-        }
-        if (parameter.description) row.description = shortText(parameter.description, 240)
-        parameters.push(row)
-      }
-      const result = {
-        model,
-        type: meta.type || schema.type || '',
-        label: meta.label || schema.label || metadata?.id || model,
-      }
-      if (meta.defaultMode) result.defaultMode = meta.defaultMode
-      if (modes.length > 0) result.modes = modes
-      result.parameterCount = parameters.length
-      result.parameters = parameters
-      return result
-    },
   })
 
   // ---- wujie_generate_image ----------------------------------------------
@@ -1094,64 +693,6 @@ export function apply(ctx, config) {
       }],
     },
     timeoutMs: 16 * 60 * 1000,
-    async execute(args = {}, exec = {}) {
-      const model = textArg(args.model, 'model', { max: 200 })
-      const prompt = textArg(args.prompt, 'prompt', { max: 40000 })
-      const body = { model, prompt, response_format: 'url' }
-      const negative = textArg(args.negative, 'negative', { required: false })
-      if (negative !== undefined) body.negative = negative
-      const size = sizeArg(args.size)
-      if (size !== undefined) body.size = size
-      const count = integerArg(args.n, 'n', { min: 1, max: 15 })
-      if (count !== undefined) body.n = count
-      const mode = textArg(args.mode, 'mode', { required: false, max: 100 })
-      if (mode !== undefined) body.mode = mode
-      const background = textArg(args.background, 'background', { required: false, max: 100 })
-      if (background !== undefined) body.background = background
-      const quality = textArg(args.quality, 'quality', { required: false, max: 100 })
-      if (quality !== undefined) body.quality = quality
-      const params = objectArg(args.params, 'params')
-      if (params !== undefined) body.params = params
-
-      const base = await resolveGateway(settings, exec.signal)
-      const headers = await consentHeaders(base, settings, exec.signal)
-      const jobId = await agentCreate(base, headers, {
-        kind: 'image',
-        title: agentJobTitle(prompt, '图片'),
-        prompt,
-        model,
-        mode: mode || '',
-        params: body.params || {},
-        expectedCount: count || 1,
-      }, exec.signal)
-      if (jobId) await agentUpdate(base, headers, jobId, { state: 'running', progress: 0.05 })
-      let payload
-      let images
-      try {
-        payload = await requestJson(base, '/v1/images/generations', {
-          method: 'POST',
-          headers: { ...headers, 'content-type': 'application/json' },
-          json: body,
-          timeoutMs: settings.requestTimeoutMs,
-          signal: exec.signal,
-        })
-        images = await saveImagePayload(base, settings, headers, payload, exec.signal)
-      } catch (error) {
-        if (jobId) await agentUpdate(base, headers, jobId, { state: 'failed', error: error?.message || String(error) })
-        throw error
-      }
-      const result = { model, count: images.length, images }
-      if (typeof payload?.seed === 'number' && Number.isFinite(payload.seed)) result.seed = payload.seed
-      const live = jobId ? await agentPublishImages(base, settings, headers, jobId, images) : false
-      if (live) {
-        result.canvasAgentJob = jobId
-        await agentUpdate(base, headers, jobId, { resultFiles: images.map((image) => image.path) })
-      } else {
-        const queued = await queueCanvasImages(images)
-        if (queued > 0) result.canvasNodesQueued = queued
-      }
-      return result
-    },
   })
 
   // ---- wujie_edit_image ---------------------------------------------------
@@ -1217,83 +758,6 @@ export function apply(ctx, config) {
       }],
     },
     timeoutMs: 16 * 60 * 1000,
-    async execute(args = {}, exec = {}) {
-      const model = textArg(args.model, 'model', { max: 200 })
-      const prompt = textArg(args.prompt, 'prompt', { max: 40000 })
-      const files = await localFilesArg(args.images, 'images', { max: 8 })
-      if (files.length === 0) throw new Error('缺少参考图：参数 `images` 至少需要一个本地图片路径')
-      const params = objectArg(args.params, 'params')
-      const negative = textArg(args.negative, 'negative', { required: false })
-      const size = sizeArg(args.size)
-      const count = integerArg(args.n, 'n', { min: 1, max: 15 })
-
-      const base = await resolveGateway(settings, exec.signal)
-      const headers = await consentHeaders(base, settings, exec.signal)
-      let mode = textArg(args.mode, 'mode', { required: false, max: 100 })
-      if (!mode) {
-        const models = await fetchModels(base, settings, exec.signal)
-        const meta = models.find((entry) => entry.id === model)?.metadata
-        if (meta) {
-          const modes = Array.isArray(meta.variantModes) ? meta.variantModes : []
-          if (modes.includes('edit')) mode = 'edit'
-          else if (modes.length > 0) {
-            const nonT2i = modes.find((key) => !['t2i', 'txt2img', 'text2img', 'generate'].includes(key))
-            if (nonT2i) mode = nonT2i
-            else throw new Error(`模型 ${model} 只有 ${modes.join(', ')} 模式，不能确定编辑模式；请明确传 mode（如 "edit"）。`)
-          }
-        }
-      }
-
-      const form = new FormData()
-      form.append('model', model)
-      form.append('prompt', prompt)
-      form.append('response_format', 'url')
-      if (mode !== undefined) form.append('mode', mode)
-      if (negative !== undefined) form.append('negative', negative)
-      if (size !== undefined) form.append('size', size)
-      if (count !== undefined) form.append('n', String(count))
-      if (params !== undefined) form.append('params', JSON.stringify(params))
-      for (const file of files) await addFileToForm(form, 'image', file, exec.signal)
-
-      const sourceNodeIds = await agentFindNodeIdsForFiles(base, headers, files)
-      const jobId = await agentCreate(base, headers, {
-        kind: 'edit',
-        title: agentJobTitle(prompt, '编辑'),
-        prompt,
-        model,
-        mode: mode || '',
-        params: params || {},
-        sourceNodeIds,
-        expectedCount: count || 1,
-      }, exec.signal)
-      if (jobId) await agentUpdate(base, headers, jobId, { state: 'running', progress: 0.05 })
-      let payload
-      let images
-      try {
-        payload = await requestJson(base, '/v1/images/edits', {
-          method: 'POST',
-          headers,
-          body: form,
-          timeoutMs: settings.requestTimeoutMs,
-          signal: exec.signal,
-        })
-        images = await saveImagePayload(base, settings, headers, payload, exec.signal)
-      } catch (error) {
-        if (jobId) await agentUpdate(base, headers, jobId, { state: 'failed', error: error?.message || String(error) })
-        throw error
-      }
-      const result = { model, count: images.length, images }
-      if (mode !== undefined) result.mode = mode
-      const live = jobId ? await agentPublishImages(base, settings, headers, jobId, images) : false
-      if (live) {
-        result.canvasAgentJob = jobId
-        await agentUpdate(base, headers, jobId, { resultFiles: images.map((image) => image.path) })
-      } else {
-        const queued = await queueCanvasImages(images)
-        if (queued > 0) result.canvasNodesQueued = queued
-      }
-      return result
-    },
   })
 
   // ---- wujie_generate_video ----------------------------------------------
@@ -1375,82 +839,6 @@ export function apply(ctx, config) {
       },
     },
     timeoutMs: 5 * 60 * 1000,
-    async execute(args = {}, exec = {}) {
-      const model = textArg(args.model, 'model', { max: 200 })
-      const prompt = textArg(args.prompt, 'prompt', { max: 40000 })
-      const images = await localFilesArg(args.images, 'images', { max: 8 })
-      const videos = await localFilesArg(args.videos, 'videos', { max: 1 })
-      const audios = await localFilesArg(args.audios, 'audios', { max: 2 })
-      const params = objectArg(args.params, 'params')
-      const mergedParams = { ...(params || {}) }
-      if (args.interpolation !== undefined) {
-        if (!['off', '2x', '3x'].includes(args.interpolation)) throw new Error('参数 `interpolation` 只能是 "off"、"2x" 或 "3x"')
-        mergedParams.interpolation = args.interpolation
-      }
-      const seconds = args.seconds === undefined || args.seconds === null ? undefined : Number(args.seconds)
-      if (seconds !== undefined && (!Number.isFinite(seconds) || seconds <= 0)) throw new Error('参数 `seconds` 必须是正数')
-      const size = sizeArg(args.size)
-      const ratio = textArg(args.ratio, 'ratio', { required: false, max: 30 })
-      const resolutionName = textArg(args.resolution_name, 'resolution_name', { required: false, max: 60 })
-      const mode = textArg(args.mode, 'mode', { required: false, max: 100 })
-      const waitSeconds = waitSecondsArg(args.waitSeconds, 'waitSeconds', 30)
-
-      const base = await resolveGateway(settings, exec.signal)
-      const headers = await consentHeaders(base, settings, exec.signal)
-      const form = new FormData()
-      form.append('model', model)
-      form.append('prompt', prompt)
-      if (mode !== undefined) form.append('mode', mode)
-      if (seconds !== undefined) form.append('seconds', String(seconds))
-      if (size !== undefined) form.append('size', size)
-      if (ratio !== undefined) form.append('ratio', ratio)
-      if (resolutionName !== undefined) form.append('resolution_name', resolutionName)
-      if (Object.keys(mergedParams).length > 0) form.append('params', JSON.stringify(mergedParams))
-      for (const file of images) await addFileToForm(form, 'image', file, exec.signal)
-      for (const file of videos) await addFileToForm(form, 'videos', file, exec.signal)
-      for (const file of audios) await addFileToForm(form, 'audios', file, exec.signal)
-
-      const sourceNodeIds = await agentFindNodeIdsForFiles(base, headers, [...images, ...videos])
-      const jobId = await agentCreate(base, headers, {
-        kind: 'video',
-        title: agentJobTitle(prompt, '视频'),
-        prompt,
-        model,
-        mode: mode || '',
-        params: mergedParams,
-        sourceNodeIds,
-        expectedCount: 1,
-      }, exec.signal)
-      let created
-      try {
-        created = await requestJson(base, '/v1/videos', {
-          method: 'POST',
-          headers,
-          body: form,
-          timeoutMs: 60000,
-          signal: exec.signal,
-        })
-      } catch (error) {
-        if (jobId) await agentUpdate(base, headers, jobId, { state: 'failed', error: error?.message || String(error) })
-        throw error
-      }
-      const id = typeof created?.id === 'string' ? created.id : ''
-      if (!id) {
-        if (jobId) await agentUpdate(base, headers, jobId, { state: 'failed', error: '网关没有返回视频任务 id' })
-        throw new Error('无界画布网关接受了视频请求，但没有返回任务 id')
-      }
-      const onSnapshot = jobId
-        ? (snap) => syncVideoJobSnapshot(base, settings, headers, jobId, snap)
-        : undefined
-      if (waitSeconds <= 0) {
-        if (jobId) await syncVideoJobSnapshot(base, settings, headers, jobId, snapshotOf(created, id))
-        return { ...snapshotOf(created, id), model, note: '任务已提交；网关看门狗会在后台继续跟踪并自动回写结果，无需再次调用 wujie_video_status（也可主动查询）。' }
-      }
-      const snapshot = await waitForVideo(base, settings, headers, id, waitSeconds, exec.signal, onSnapshot)
-      if (snapshot.model === undefined) snapshot.model = created?.model || model
-      if (!VIDEO_TERMINAL.has(snapshot.status)) snapshot.note = '仍在生成；网关看门狗会在后台继续跟踪并自动回写结果，也可再次调用 wujie_video_status 主动查询。'
-      return snapshot
-    },
   })
 
   // ---- wujie_video_status -------------------------------------------------
@@ -1492,26 +880,6 @@ export function apply(ctx, config) {
       render: (_args, value) => jsonRender(value),
     },
     timeoutMs: 4 * 60 * 1000,
-    async execute(args = {}, exec = {}) {
-      const id = textArg(args.id, 'id', { max: 200 })
-      const waitSeconds = waitSecondsArg(args.waitSeconds, 'waitSeconds', 0)
-      const base = await resolveGateway(settings, exec.signal)
-      const headers = await consentHeaders(base, settings, exec.signal)
-      const existingJob = await agentFindByTask(base, headers, id)
-      const jobId = existingJob?.id || null
-      const onSnapshot = jobId
-        ? (snap) => syncVideoJobSnapshot(base, settings, headers, jobId, snap)
-        : undefined
-      let snapshot
-      if (waitSeconds > 0) {
-        snapshot = await waitForVideo(base, settings, headers, id, waitSeconds, exec.signal, onSnapshot)
-      } else {
-        snapshot = await readVideoSnapshot(base, settings, headers, id, exec.signal)
-        if (jobId) await onSnapshot(snapshot)
-      }
-      if (!VIDEO_TERMINAL.has(snapshot.status)) snapshot.note = '仍在生成；可再次调用 wujie_video_status 查询（waitSeconds 最长 180）。'
-      return snapshot
-    },
   })
 
   // ---- wujie_video_cancel -------------------------------------------------
@@ -1542,33 +910,8 @@ export function apply(ctx, config) {
       render: (_args, value) => jsonRender(value),
     },
     timeoutMs: 60000,
-    async execute(args = {}, exec = {}) {
-      const id = textArg(args.id, 'id', { max: 200 })
-      const base = await resolveGateway(settings, exec.signal)
-      const headers = await consentHeaders(base, settings, exec.signal)
-      let payload
-      try {
-        payload = await requestJson(base, `/v1/videos/${encodeURIComponent(id)}/cancel`, {
-          method: 'POST',
-          headers: { ...headers, 'content-type': 'application/json' },
-          json: {},
-          timeoutMs: 45000,
-          signal: exec.signal,
-        })
-      } catch (error) {
-        if (error?.status === 404) throw new Error(`视频任务不存在：${id}`)
-        throw error
-      }
-      const result = snapshotOf(payload, id)
-      const existingJob = await agentFindByTask(base, headers, id)
-      if (existingJob?.id) await syncVideoJobSnapshot(base, settings, headers, existingJob.id, result)
-      return result
-    },
   })
 
-  // Sidebar page + embedded Wujie Canvas UI + canvas state/apply tools.
-  // (canvas-host.js is the MIT-licensed pre-kernel dsh-wujie-canvas Host half,
-  // adapted to DSH 0.3.x global tool registration; client.js is adapted similarly.)
   // Toolkit adapter tools (implemented inside the canvas-agent plugin gateway).
   const forwarded = (name, description, parameters, timeoutMs) => register({
     name,
@@ -1632,6 +975,9 @@ export function apply(ctx, config) {
       height: { type: 'integer', description: 'Cell height, default 432' },
     } }, 5 * 60 * 1000)
 
+  // Sidebar page + embedded Wujie Canvas UI + canvas state/apply tools.
+  // (canvas-host.js is the MIT-licensed pre-kernel dsh-wujie-canvas Host half,
+  // adapted to DSH 0.3.x global tool registration; client.js is adapted similarly.)
   canvasApi = installCanvas(ctx, {
     prefix: settings.prefix,
     gateway: gatewayAtStartup(settings),
