@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Wujie Canvas",
+    "description": "Adds a visual Wujie Canvas (无界画布) page to the DSH sidebar: it runs the user's installed, current Wujie Canvas front-end (currently v1.0.4 at D:\\wujie\\infinite-canvas\\web\\dist) on a loopback-only server with a same-origin proxy to the local Wujie gateway. Shows gateway/ComfyUI status and offers an explicit workbench start when offline. DSH's model can call the wujie_* tools to list models, inspect workflow parameters, generate/edit images, submit and poll videos. Also provides wujie_canvas_status / deploy_check / start. Requires a local Wujie Canvas workbench with ComfyUI; the plugin bundles no front-end snapshot, ComfyUI, models or API keys, contains no canvas assistant plugin, and never starts the workbench automatically."
+  }
+}

@@ -1,0 +1,15 @@
+# DSH bundle patch: Wujie Canvas sidebar page + thin wujie_* tool forwarder.
+# Fill workbenchRoot/outputDir with your local paths; leave gateway empty to auto-detect.
+- insert:
+    - id: wujie-bridge
+      name: 'dsh-wujie-bridge'
+      config:
+        workbenchRoot: ''          # e.g. D:\wujie (directory containing infinite-canvas and comfyui-gateway)
+        gateway: ''                # empty = auto-detect; e.g. http://127.0.0.1:8190
+        outputDir: ''              # empty = <tmpdir>/wujie-output
+        requestTimeoutMs: 900000
+        pollIntervalMs: 2500
+        clientId: ''
+        prefix: /wujie
+        launcherPort: 8290
+        port: 8294

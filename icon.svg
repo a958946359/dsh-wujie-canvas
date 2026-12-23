@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="36" height="36" viewBox="0 0 36 36" fill="none">
+  <defs>
+    <linearGradient id="wujieBridgeArc" x1="6" y1="28" x2="30" y2="8" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#3B6FE8"/>
+      <stop offset="1" stop-color="#25B7A5"/>
+    </linearGradient>
+  </defs>
+  <path d="M6.5 27.5C8.2 17.6 15 11.4 24.2 9.4" stroke="url(#wujieBridgeArc)" stroke-width="4.4" stroke-linecap="round"/>
+  <circle cx="6.5" cy="27.5" r="4.2" fill="#3B6FE8"/>
+  <path d="M26.3 4.6L28 8.9l4.3 1.7L28 12.3l-1.7 4.3-1.7-4.3-4.3-1.7 4.3-1.7z" fill="#25B7A5"/>
+  <circle cx="29" cy="24" r="3.1" fill="url(#wujieBridgeArc)"/>
+</svg>

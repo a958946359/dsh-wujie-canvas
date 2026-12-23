@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "无界画布",
+    "description": "在 DSH 侧栏加入可视化无界画布（Wujie Canvas）：它直接提供你本机已安装的当前画布前端（当前为 v1.0.4，D:\\wujie\\infinite-canvas\\web\\dist），由仅监听本机的服务承载并同源代理本机网关，显示网关/ComfyUI 状态、离线时可显式启动工作台。DSH 的模型可直接调用 wujie_* 工具列出模型、查参数、生图/改图、提交与轮询视频任务，另有 wujie_canvas_status / deploy_check / start。需要本机已安装带 ComfyUI 的无界画布工作台；插件不打包前端快照、ComfyUI、模型或 API Key，不含画布内置 assistant，也不会自动启动工作台。"
+  }
+}

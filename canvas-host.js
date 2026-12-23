@@ -1,0 +1,917 @@
+import { spawn } from "node:child_process";
+import fs from "node:fs";
+import fsp from "node:fs/promises";
+import http from "node:http";
+import https from "node:https";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const MIME = {
+  ".html": "text/html; charset=utf-8",
+  ".htm": "text/html; charset=utf-8",
+  ".js": "text/javascript; charset=utf-8",
+  ".mjs": "text/javascript; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".json": "application/json; charset=utf-8",
+  ".map": "application/json; charset=utf-8",
+  ".svg": "image/svg+xml",
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".webp": "image/webp",
+  ".gif": "image/gif",
+  ".ico": "image/x-icon",
+  ".woff": "font/woff",
+  ".woff2": "font/woff2",
+  ".ttf": "font/ttf",
+  ".wasm": "application/wasm",
+  ".mp4": "video/mp4",
+  ".webm": "video/webm",
+  ".mp3": "audio/mpeg",
+  ".wav": "audio/wav",
+  ".glb": "model/gltf-binary",
+  ".ply": "application/octet-stream",
+};
+
+function normalizePrefix(value) {
+  let prefix = String(value || "/wujie").trim();
+  if (!prefix.startsWith("/")) prefix = `/${prefix}`;
+  return prefix.replace(/\/+$/, "") || "/wujie";
+}
+
+function contentType(file) {
+  return MIME[path.extname(file).toLowerCase()] || "application/octet-stream";
+}
+
+function sendJson(res, status, value) {
+  res.writeHead(status, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
+  res.end(JSON.stringify(value));
+}
+
+function sendText(res, status, text) {
+  res.writeHead(status, { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" });
+  res.end(text);
+}
+
+function parseGateway(value) {
+  try {
+    return new URL(String(value || "http://127.0.0.1:8190"));
+  } catch {
+    return new URL("http://127.0.0.1:8190");
+  }
+}
+
+function delay(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function isWorkbenchRoot(dir) {
+  return Boolean(dir) && (
+    fs.existsSync(path.join(dir, "start-local.bat"))
+    || fs.existsSync(path.join(dir, "start-local.sh"))
+    || fs.existsSync(path.join(dir, "launcher", "start.mjs"))
+  );
+}
+
+function resolveWorkbenchRoot(pluginDir, configured) {
+  const home = process.env.USERPROFILE || process.env.HOME || "";
+  const candidates = [
+    configured,
+    process.env.WUJIE_WORKBENCH_ROOT,
+    path.resolve(pluginDir, ".."),
+    home ? path.join(home, "Documents", "无界工作台") : "",
+    home ? path.join(home, "Desktop", "无界工作台") : "",
+    home ? path.join(home, "无界工作台") : "",
+    "C:\\无界工作台",
+    "D:\\无界工作台",
+    "E:\\无界工作台",
+    "/opt/无界工作台",
+    "/usr/local/share/无界工作台",
+  ].filter(Boolean);
+  for (const candidate of candidates) {
+    try {
+      if (isWorkbenchRoot(candidate)) return path.resolve(candidate);
+    } catch {}
+  }
+  return path.resolve(configured || path.resolve(pluginDir, ".."));
+}
+
+function probeJson(url, timeoutMs = 2500) {
+  return new Promise((resolve) => {
+    let target;
+    try {
+      target = new URL(url);
+    } catch {
+      resolve({ ok: false, status: 0, json: null, text: "invalid url" });
+      return;
+    }
+    const transport = target.protocol === "https:" ? https : http;
+    const request = transport.get(target, { timeout: timeoutMs }, (response) => {
+      let text = "";
+      response.setEncoding("utf8");
+      response.on("data", (chunk) => { text += chunk; });
+      response.on("end", () => {
+        let json = null;
+        try { json = JSON.parse(text); } catch {}
+        resolve({ ok: response.statusCode >= 200 && response.statusCode < 300, status: response.statusCode || 0, json, text });
+      });
+    });
+    request.on("timeout", () => { request.destroy(); resolve({ ok: false, status: 0, json: null, text: "timeout" }); });
+    request.on("error", (error) => resolve({ ok: false, status: 0, json: null, text: error.message }));
+  });
+}
+
+const DEPLOY_SKILL = `# 无界画布 · DSH 部署与排障
+
+无界画布在 DSH 里是一个侧栏页面 + 三个本机服务。插件只带前端和代理，不带 ComfyUI、CUDA、模型或 API Key。
+
+## 端口与职责
+
+| 端口 | 服务 | 说明 |
+|---|---|---|
+| 8294 | 插件内置画布服务 | 只绑 127.0.0.1，由插件自动起，占用时会自动换随机端口 |
+| 8190 | comfyui-gateway | 工作台启动器拉起；插件通过 /gateway/ 同源代理 |
+| 8290 | 工作台启动器控制口 | 只有 GET /health 与几个 POST，没有 state/start 接口 |
+| 8188 | ComfyUI | 由启动器或用户自己拉起 |
+
+## 可用工具
+
+- \`wujie_canvas_deploy_check\` — 只读体检：工作台目录、网关、ComfyUI、模型扫描、资源缺口，并给有序问题列表。**先调这个再给结论。**
+- \`wujie_canvas_start\` — 显式启动工作台（含 ComfyUI）。只有用户要求启动或修复离线时才调。
+- \`wujie_canvas_status\` — 轻量状态轮询，启动后用它的 gatewayOk 判断是否就绪。
+- \`wujie_canvas_state\` / \`wujie_canvas_apply_ops\` — 读写画布，要求画布页已打开在某个项目上。
+
+## 首次部署顺序
+
+1. 用户先装好无界工作台（安装器或压缩包），确认目录里有 \`start-local.bat\`（Windows）或 \`launcher/start.mjs\`。
+2. 插件默认按此顺序找目录：配置项 \`workbenchRoot\` → 环境变量 \`WUJIE_WORKBENCH_ROOT\` → 插件父目录 → \`~/Documents/无界工作台\`、\`~/Desktop/无界工作台\`、\`~/无界工作台\` → \`C:/D:/E:\\无界工作台\`。
+3. 找不到就改 profile 的 \`cordis.patch.yml\`：
+
+\`\`\`yaml
+- id: dsh-wujie-canvas
+  config:
+    workbenchRoot: 'D:\\无界工作台'
+    launcherPort: 8290
+    gateway: 'http://127.0.0.1:8190'
+\`\`\`
+
+4. 调 \`wujie_canvas_start\`，再轮询 \`wujie_canvas_status\` 直到 \`gatewayOk: true\`（冷启动通常 30–120 秒）。
+5. \`wujie_canvas_deploy_check\` 确认 \`ok: true\`。
+
+## 问题对照表
+
+| 现象 | 判断 | 处理 |
+|---|---|---|
+| installed=false | 工作台目录不对 | 填 workbenchRoot，别猜路径 |
+| gateway_offline | 8190 不可达 | wujie_canvas_start；仍失败看工作台日志 |
+| comfy_offline | 网关在、8188 不在 | 启动 ComfyUI；确认端口没被改 |
+| no_workflow | 扫描 0 个可用 | 检查模型目录映射，启动器里重新扫描 |
+| resources_missing | 资源索引有缺口 | 启动器资源页下载，或模型下拉自选替换 |
+| setup_stale | 扫描过期 | 启动器重新扫描 |
+| 画布页空白 | 8294 未起 | 重启 DSH 会话；看插件日志有没有端口冲突 |
+| 节点读不到 | 画布没打开项目 | 先在侧栏打开无界画布并进入任意项目 |
+
+## 边界
+
+- 不自动安装 ComfyUI、不下载模型、不写 API Key。
+- 画布项目数据存在浏览器 localStorage，按 origin 隔离：插件页（127.0.0.1:8294）与浏览器直连（:3000）是两套数据，不要承诺互通。
+- 不要为修复问题改 ComfyUI 核心代码或删用户模型。
+`;
+
+const BRIDGE_SCRIPT = `(() => {
+  const post = async (id, result) => {
+    try {
+      await fetch("/__agent/result", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ id, result }),
+      });
+    } catch {}
+  };
+  const run = async (command) => {
+    const bridge = window.__WUJIE_DSH_BRIDGE__;
+    if (!bridge) return { ok: false, error: "无界画布页面尚未加载完成" };
+    try {
+      if (command.tool === "state") return { ok: true, state: bridge.getState() };
+      if (command.tool === "apply_ops") return { ok: true, result: bridge.applyOps(command.args?.ops || []) };
+      return { ok: false, error: "未知的画布工具：" + String(command.tool) };
+    } catch (error) {
+      return { ok: false, error: error?.message || String(error) };
+    }
+  };
+  const loop = async () => {
+    try {
+      const response = await fetch("/__agent/next", { cache: "no-store" });
+      if (response.ok) {
+        const command = await response.json();
+        if (command && command.id) {
+          const result = await run(command);
+          await post(command.id, result);
+        }
+      }
+    } catch {}
+    setTimeout(loop, 700);
+  };
+  loop();
+})();`;
+
+const DSH_EMBED_CSS = `<style id="dsh-wujie-embed-style">
+/* DSH is the only Agent in this embedded view: hide the canvas's own bottom-right AI assistant launcher. */
+button[aria-label="打开 AI 助手"], button[title="打开 AI 助手"],
+div.fixed:has(> button[aria-label="打开 AI 助手"]), div.fixed:has(> button[title="打开 AI 助手"]) { display: none !important; }
+</style>`;
+
+// v1.0.4 embed bridge: the current front-end has no prebuilt DSH bridge. This
+// script polls the Host command queue while a canvas project is open and writes
+// generated images into the current project's own IndexedDB store, then reloads
+// the project so the new node renders.
+const DSH_EMBED_BRIDGE_SCRIPT = `(() => {
+  if (window.__DSH_WUJIE_EMBED_BRIDGE__) return;
+  window.__DSH_WUJIE_EMBED_BRIDGE__ = true;
+  const currentProjectId = () => {
+    const p = location.pathname;
+    if (!p.startsWith("/canvas/")) return "";
+    const rest = p.slice("/canvas/".length);
+    if (!rest || rest.includes("/")) return "";
+    const id = decodeURIComponent(rest);
+    try { localStorage.setItem("dsh-wujie-last-project", id); } catch (e) {}
+    return id;
+  };
+  try {
+    if (new URLSearchParams(location.search).has("dsh_embed") && (location.pathname === "/" || location.pathname === "/canvas")) {
+      const last = localStorage.getItem("dsh-wujie-last-project");
+      if (last) { location.replace("/canvas/" + encodeURIComponent(last)); return; }
+    }
+  } catch (e) {}
+  const openDb = (version) => new Promise((resolve, reject) => {
+    const request = version ? indexedDB.open("infinite-canvas", version) : indexedDB.open("infinite-canvas");
+    request.onupgradeneeded = () => {
+      const db = request.result;
+      if (!db.objectStoreNames.contains("image_files")) db.createObjectStore("image_files");
+      if (!db.objectStoreNames.contains("image_previews")) db.createObjectStore("image_previews");
+    };
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error || new Error("open database failed"));
+  });
+  const idbGet = (db, store, key) => new Promise((resolve, reject) => {
+    const request = db.transaction(store, "readonly").objectStore(store).get(key);
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error || new Error("read " + store + " failed"));
+  });
+  const idbPut = (db, store, key, value) => new Promise((resolve, reject) => {
+    const tx = db.transaction(store, "readwrite");
+    tx.objectStore(store).put(value, key);
+    tx.oncomplete = () => resolve(true);
+    tx.onerror = () => reject(tx.error || new Error("write " + store + " failed"));
+  });
+  const addImageNode = async (args) => {
+    const projectId = currentProjectId();
+    if (!projectId) return { ok: false, error: "no project open" };
+    const base64 = String((args && args.dataBase64) || "");
+    if (!base64) return { ok: false, error: "missing image data" };
+    const binary = atob(base64);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+    const mimeType = String((args && args.mimeType) || "image/png");
+    const fileName = String((args && (args.fileName || args.title)) || "wujie-image.png");
+    const file = new File([bytes], fileName, { type: mimeType });
+    let width = 512, height = 512;
+    try { const bitmap = await createImageBitmap(file); width = bitmap.width; height = bitmap.height; if (bitmap.close) bitmap.close(); } catch (e) {}
+    let db = await openDb();
+    if (!db.objectStoreNames.contains("image_files") || !db.objectStoreNames.contains("image_previews")) {
+      const nextVersion = db.version + 1;
+      db.close();
+      db = await openDb(nextVersion);
+    }
+    const raw = await idbGet(db, "app_state", "infinite-canvas:canvas_store");
+    if (typeof raw !== "string") { db.close(); return { ok: false, error: "canvas store not found" }; }
+    const store = JSON.parse(raw);
+    const projects = store && store.state && store.state.projects;
+    const project = Array.isArray(projects) ? projects.find((p) => p && p.id === projectId) : null;
+    if (!project) { db.close(); return { ok: false, error: "project not found: " + projectId }; }
+    const now = Date.now();
+    const tag = Math.random().toString(36).slice(2, 10);
+    const storageKey = "image:dsh" + now.toString(36) + tag;
+    const nodeId = "image-" + now + "-" + Math.random().toString(36).slice(2, 10);
+    const nodes = Array.isArray(project.nodes) ? project.nodes : (project.nodes = []);
+    // Place the new node in the middle of the visible canvas (accounting for the
+    // saved viewport pan/zoom), with a small stagger so several results do not
+    // fully overlap. Previously a node was placed next to the last node which
+    // could land off-screen on a large graph.
+    const vp = project.viewport && Number.isFinite(Number(project.viewport.k)) ? project.viewport : { x: 0, y: 0, k: 1 };
+    const zoom = Number(vp.k) > 0 ? Number(vp.k) : 1;
+    const mainEl = document.querySelector("main");
+    const mainRect = mainEl ? mainEl.getBoundingClientRect() : null;
+    const viewW = mainRect && mainRect.width > 0 ? mainRect.width : window.innerWidth;
+    const viewH = mainRect && mainRect.height > 0 ? mainRect.height : window.innerHeight;
+    const stagger = (nodes.length % 4) * 24;
+    let position = {
+      x: Math.round((viewW / zoom - width) / 2 - (Number(vp.x) || 0) / zoom + stagger),
+      y: Math.round((viewH / zoom - height) / 2 - (Number(vp.y) || 0) / zoom + stagger)
+    };
+    if (args && args.position && typeof args.position.x === "number" && typeof args.position.y === "number") {
+      position = { x: args.position.x, y: args.position.y };
+    }
+    const objectUrl = URL.createObjectURL(file);
+    const node = {
+      id: nodeId,
+      type: "image",
+      title: String((args && args.title) || fileName),
+      position: position,
+      width: width,
+      height: height,
+      metadata: {
+        content: objectUrl, status: "success", storageKey: storageKey,
+        naturalWidth: width, naturalHeight: height, bytes: bytes.length,
+        mimeType: mimeType, freeResize: false
+      }
+    };
+    nodes.push(node);
+    project.updatedAt = new Date().toISOString();
+    await idbPut(db, "image_files", storageKey, file);
+    await idbPut(db, "image_previews", storageKey, { version: 1 });
+    await idbPut(db, "app_state", "infinite-canvas:canvas_store", JSON.stringify(store));
+    db.close();
+    return { ok: true, nodeId: nodeId, projectId: projectId, storageKey: storageKey, width: width, height: height };
+  };
+  const postResult = async (id, result) => {
+    try {
+      await fetch("/__agent/result", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ id: id, result: result }) });
+    } catch (e) {}
+  };
+  let busy = false;
+  const loop = async () => {
+    if (busy) return;
+    if (!currentProjectId()) { setTimeout(loop, 700); return; }
+    try {
+      const response = await fetch("/__agent/next", { cache: "no-store" });
+      if (response.ok) {
+        const command = await response.json();
+        if (command && command.id) {
+          busy = true;
+          let result = { ok: false, error: "unknown command" };
+          try {
+            if (command.tool === "ping") result = { ok: true, projectId: currentProjectId(), url: location.href };
+            else if (command.tool === "add_image_node") result = await addImageNode(command.args || {});
+          } catch (error) {
+            result = { ok: false, error: error && error.message ? error.message : String(error) };
+          }
+          await postResult(command.id, result);
+          busy = false;
+          if (result && result.ok && command.tool === "add_image_node") {
+            setTimeout(() => location.reload(), 200);
+            return;
+          }
+        }
+      }
+    } catch (e) {}
+    setTimeout(loop, 700);
+  };
+  loop();
+})();`;
+
+export function createCanvasHandler({ canvasDist, gateway: gatewayValue, workbenchRoot = "", statusProvider = null, startProvider = null, injectBridge = true, embedMode = false }) {
+  const gateway = parseGateway(gatewayValue);
+  const root = path.resolve(String(canvasDist || ""));
+  const gatewayPort = gateway.port || (gateway.protocol === "https:" ? "443" : "80");
+  const pending = [];
+  const waiting = new Map();
+  let sequence = 0;
+
+  const enqueue = (tool, args = {}, timeoutMs = 15000) => new Promise((resolve, reject) => {
+    const id = `canvas-${Date.now()}-${++sequence}`;
+    const timer = setTimeout(() => {
+      const index = pending.findIndex((item) => item.id === id);
+      if (index >= 0) pending.splice(index, 1);
+      waiting.delete(id);
+      reject(new Error("无界画布页面未响应：请先在 DSH 里打开无界画布"));
+    }, timeoutMs);
+    waiting.set(id, { resolve, reject, timer });
+    pending.push({ id, tool, args });
+  });
+
+  const finish = (id, result) => {
+    const waiter = waiting.get(id);
+    if (!waiter) return;
+    waiting.delete(id);
+    clearTimeout(waiter.timer);
+    waiter.resolve(result);
+  };
+
+  const serveIndex = async (res) => {
+    const file = path.join(root, "index.html");
+    let html;
+    try {
+      html = await fsp.readFile(file, "utf8");
+    } catch (error) {
+      sendText(res, 503, `无界画布未找到：${file}\n${error.message}\n请先启动/安装无界工作台。`);
+      return;
+    }
+    if (injectBridge) html = html.replace("</body>", '<script src="/__dsh_bridge.js"></script></body>');
+    if (embedMode && !html.includes("dsh-wujie-embed-style")) {
+      html = html.replace("</head>", DSH_EMBED_CSS + "</head>");
+    }
+    if (embedMode && !html.includes("/__dsh_embed_bridge.js")) {
+      html = html.replace("</body>", '<script src="/__dsh_embed_bridge.js"></script></body>');
+    }
+    res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" });
+    res.end(html);
+  };
+
+  const serveConfig = (req, res) => {
+    const proto = String(req.headers["x-forwarded-proto"] || "http").split(",")[0].trim() || "http";
+    const host = String(req.headers.host || `127.0.0.1:${gatewayPort}`);
+    const runtime = {
+      LOCAL_GATEWAY_HOST: gateway.hostname,
+      LOCAL_GATEWAY_PORT: gatewayPort,
+      LOCAL_GATEWAY_URL: `${proto}://${host}/gateway/v1`,
+    };
+    res.writeHead(200, { "content-type": "text/javascript; charset=utf-8", "cache-control": "no-store" });
+    res.end(`window.__RUNTIME_CONFIG__ = ${JSON.stringify(runtime)};`);
+  };
+
+  const proxyGateway = (req, res, rest) => {
+    const targetPath = rest || "/";
+    const target = new URL(targetPath.startsWith("/") ? targetPath : `/${targetPath}`, gateway);
+    // <img>/CSS background requests from canvas plugins cannot attach the
+    // agreement headers that the gateway requires under /v1. When this local
+    // proxy already has an accepted client recorded on disk, fill in the
+    // protocol headers for those header-less requests (browser fetch requests
+    // that already carry them keep their own values).
+    let consent = {};
+    if (target.pathname.startsWith("/v1")) {
+      try {
+        const consentFile = path.join(workbenchRoot, "comfyui-gateway", "data", "agreement-consent.json");
+        const record = JSON.parse(fs.readFileSync(consentFile, "utf8"));
+        const clients = (Array.isArray(record.clients) ? record.clients : [])
+          .filter((item) => item && item.version && item.sha256 && item.clientId)
+          .sort((a, b) => (Date.parse(b.acceptedAt) || 0) - (Date.parse(a.acceptedAt) || 0));
+        const accepted = clients[0];
+        if (accepted) {
+          consent = {
+            "x-canvas-agreement-version": accepted.version,
+            "x-canvas-agreement-sha256": accepted.sha256,
+            "x-canvas-client-id": accepted.clientId,
+          };
+        }
+      } catch {
+        // no recorded consent: let the gateway return its normal 403
+      }
+    }
+    const headers = { ...consent, ...req.headers, host: target.host };
+    delete headers["content-length"];
+    const transport = target.protocol === "https:" ? https : http;
+    const upstream = transport.request({
+      protocol: target.protocol,
+      hostname: target.hostname,
+      port: target.port || (target.protocol === "https:" ? 443 : 80),
+      method: req.method,
+      path: `${target.pathname}${target.search}`,
+      headers,
+    }, (upstreamRes) => {
+      res.writeHead(upstreamRes.statusCode || 502, upstreamRes.headers);
+      upstreamRes.pipe(res);
+    });
+    upstream.on("error", (error) => {
+      if (!res.headersSent) sendJson(res, 502, { ok: false, error: `网关不可达：${error.message}` });
+      else res.destroy();
+    });
+    req.on("error", () => upstream.destroy());
+    req.pipe(upstream);
+  };
+
+  const serveStatic = async (req, res, pathname) => {
+    if (pathname === "/config.js") return serveConfig(req, res);
+    const relative = pathname === "/" ? "/index.html" : pathname;
+    const file = path.resolve(root, `.${relative}`);
+    if (file !== root && !file.startsWith(root + path.sep)) {
+      sendText(res, 403, "403 Forbidden");
+      return;
+    }
+    let stat = null;
+    try { stat = await fsp.stat(file); } catch {}
+    if (stat?.isFile()) {
+      if (path.basename(file).toLowerCase() === "index.html") return serveIndex(res);
+      res.writeHead(200, { "content-type": contentType(file), "content-length": stat.size, "cache-control": "no-store" });
+      if (req.method === "HEAD") { res.end(); return; }
+      const stream = fs.createReadStream(file);
+      stream.on("error", () => res.destroy());
+      stream.pipe(res);
+      return;
+    }
+    if (!path.extname(relative)) return serveIndex(res);
+    sendText(res, 404, "404 Not Found");
+  };
+
+  const handler = async (req, res) => {
+    try {
+      const url = new URL(req.url, "http://127.0.0.1");
+      if (url.pathname === "/__health") {
+        sendJson(res, 200, { ok: true, canvasDist: root, gateway: gateway.href, workbenchRoot });
+        return;
+      }
+      if (url.pathname === "/__status") {
+        const status = statusProvider ? await statusProvider() : { ok: true, gatewayOk: false };
+        sendJson(res, 200, { ...status, canvasDist: root, workbenchRoot });
+        return;
+      }
+      if (url.pathname === "/__start") {
+        const result = startProvider ? await startProvider() : { ok: false, error: "启动器未配置" };
+        sendJson(res, result.ok === false ? 400 : 200, result);
+        return;
+      }
+      if (url.pathname === "/__agent/next") {
+        const command = pending.shift();
+        sendJson(res, 200, command || {});
+        return;
+      }
+      if (url.pathname === "/__agent/result") {
+        const body = await readJsonBody(req);
+        finish(String(body.id || ""), body.result ?? { ok: false, error: "empty result" });
+        sendJson(res, 200, { ok: true });
+        return;
+      }
+      if (url.pathname === "/__dsh_bridge.js") {
+        res.writeHead(200, { "content-type": "text/javascript; charset=utf-8", "cache-control": "no-store" });
+        res.end(BRIDGE_SCRIPT);
+        return;
+      }
+      if (url.pathname === "/__dsh_embed_bridge.js") {
+        res.writeHead(200, { "content-type": "text/javascript; charset=utf-8", "cache-control": "no-store" });
+        res.end(DSH_EMBED_BRIDGE_SCRIPT);
+        return;
+      }
+      if (url.pathname === "/gateway" || url.pathname.startsWith("/gateway/")) {
+        proxyGateway(req, res, url.pathname.slice("/gateway".length) || "/");
+        return;
+      }
+      // The current canvas front-end (v1.0.4) derives the gateway origin as the
+      // origin of LOCAL_GATEWAY_URL (http://127.0.0.1:<port>/gateway/v1) and calls
+      // gateway-root endpoints such as /api/plugins/installed on that origin.
+      // Forward those gateway-root paths to the real gateway as well; without this
+      // the static SPA fallback returns index.html for them and the canvas's
+      // internal plugin manager cannot refresh its plugins.
+      if (
+        url.pathname === "/api" || url.pathname.startsWith("/api/")
+        || url.pathname === "/v1" || url.pathname.startsWith("/v1/")
+        || url.pathname === "/files" || url.pathname.startsWith("/files/")
+        || url.pathname === "/health"
+      ) {
+        proxyGateway(req, res, `${url.pathname}${url.search}`);
+        return;
+      }
+      if (req.method !== "GET" && req.method !== "HEAD") {
+        sendText(res, 405, "405 Method Not Allowed");
+        return;
+      }
+      await serveStatic(req, res, url.pathname);
+    } catch (error) {
+      if (!res.headersSent) sendText(res, 500, `500 ${error.message}`);
+      else res.destroy();
+    }
+  };
+
+  const queue = (tool, args = {}) => {
+    const id = `canvas-${Date.now()}-${++sequence}`;
+    pending.push({ id, tool, args });
+    return id;
+  };
+
+  return { handler, enqueue, queue, status: statusProvider, start: startProvider };
+}
+
+function readJsonBody(req, limit = 1024 * 1024) {
+  return new Promise((resolve) => {
+    let raw = "";
+    req.setEncoding("utf8");
+    req.on("data", (chunk) => {
+      raw += chunk;
+      if (raw.length > limit) req.destroy();
+    });
+    req.on("end", () => {
+      try { resolve(JSON.parse(raw || "{}")); } catch { resolve({}); }
+    });
+    req.on("error", () => resolve({}));
+  });
+}
+
+function textOutput() {
+  return {
+    schema: {
+      type: "object",
+      properties: { text: { type: "string" } },
+      required: ["text"],
+      additionalProperties: false,
+    },
+    render(_args, value) {
+      return [{ type: "text", text: value.text }];
+    },
+  };
+}
+
+export function installCanvas(ctx, rawConfig = {}) {
+  const prefix = normalizePrefix(rawConfig.prefix);
+  const pluginDir = path.dirname(fileURLToPath(import.meta.url));
+  const canvasDist = path.resolve(String(rawConfig.canvasDist || path.join(pluginDir, "web")));
+  const gateway = parseGateway(rawConfig.gateway);
+  const launcherPort = Math.max(1, Number(rawConfig.launcherPort) || 8290);
+  const workbenchRoot = resolveWorkbenchRoot(pluginDir, rawConfig.workbenchRoot);
+  const wantedPort = Math.max(1, Number(rawConfig.port) || 8294);
+  let actualPort = 0;
+  let starting = false;
+  const registeredSessions = new Set();
+
+  const log = (...args) => {
+    try { ctx.logger?.info?.("[dsh-wujie-canvas]", ...args); } catch {}
+  };
+
+  const collectStatus = async () => {
+    const [gatewayHealth, launcherHealth] = await Promise.all([
+      probeJson(new URL("/health", gateway), 3500),
+      probeJson(new URL("/health", `http://127.0.0.1:${launcherPort}`), 1800),
+    ]);
+    return {
+      ok: true,
+      gatewayOk: gatewayHealth.ok,
+      comfyOk: gatewayHealth.json?.comfy?.reachable === true,
+      launcherOk: launcherHealth.ok && launcherHealth.json?.ok === true,
+      installed: isWorkbenchRoot(workbenchRoot),
+      workbenchRoot,
+      starting,
+      agentToolSessions: registeredSessions.size,
+      canvasPort: actualPort,
+    };
+  };
+
+  const waitForGateway = async (timeoutMs = 120000) => {
+    const startedAt = Date.now();
+    while (Date.now() - startedAt < timeoutMs) {
+      await delay(2000);
+      const health = await probeJson(new URL("/health", gateway), 3000);
+      if (health.ok) {
+        starting = false;
+        return true;
+      }
+    }
+    starting = false;
+    return false;
+  };
+
+  const startWorkbench = async () => {
+    if (starting) return { ok: true, starting: true };
+    const current = await collectStatus();
+    if (current.gatewayOk) return { ok: true, already: true };
+    if (!current.installed) {
+      return { ok: false, error: `未找到无界工作台：${workbenchRoot}。请先安装，或在插件配置里填写 workbenchRoot。` };
+    }
+    starting = true;
+    try {
+      const bat = path.join(workbenchRoot, "start-local.bat");
+      const sh = path.join(workbenchRoot, "start-local.sh");
+      const startScript = path.join(workbenchRoot, "launcher", "start.mjs");
+      if (process.platform === "win32" && fs.existsSync(bat)) {
+        const child = spawn(process.env.ComSpec || "cmd.exe", ["/d", "/s", "/c", bat, "--no-open"], {
+          cwd: workbenchRoot,
+          detached: true,
+          stdio: "ignore",
+          windowsHide: true,
+        });
+        child.unref();
+      } else if (process.platform !== "win32" && fs.existsSync(sh)) {
+        const child = spawn("sh", [sh, "--no-open"], {
+          cwd: workbenchRoot,
+          detached: true,
+          stdio: "ignore",
+        });
+        child.unref();
+      } else if (fs.existsSync(startScript)) {
+        const localNode = path.join(workbenchRoot, "node", process.platform === "win32" ? "node.exe" : "node");
+        const node = fs.existsSync(localNode) ? localNode : process.execPath;
+        const child = spawn(node, [startScript, "--no-open"], {
+          cwd: workbenchRoot,
+          detached: true,
+          stdio: "ignore",
+          windowsHide: true,
+        });
+        child.unref();
+      } else {
+        starting = false;
+        return { ok: false, error: `工作台缺少启动入口：${workbenchRoot}（需要 start-local.bat / start-local.sh 或 launcher/start.mjs）` };
+      }
+      void waitForGateway(120000);
+      log(`starting workbench at ${workbenchRoot}`);
+      return { ok: true, starting: true };
+    } catch (error) {
+      starting = false;
+      return { ok: false, error: error.message };
+    }
+  };
+
+  const canvas = createCanvasHandler({
+    canvasDist,
+    gateway: gateway.href,
+    workbenchRoot,
+    statusProvider: collectStatus,
+    startProvider: startWorkbench,
+    injectBridge: rawConfig.injectBridge !== false,
+    embedMode: rawConfig.embedMode === true,
+  });
+
+  const proxyLocal = (req, res, localPath) => {
+    if (!actualPort) {
+      sendJson(res, 503, { ok: false, error: "画布服务正在启动，请稍后重试。" });
+      return;
+    }
+    const headers = { ...req.headers, host: `127.0.0.1:${actualPort}` };
+    const upstream = http.request({
+      host: "127.0.0.1",
+      port: actualPort,
+      method: req.method,
+      path: localPath,
+      headers,
+    }, (response) => {
+      res.writeHead(response.statusCode || 502, response.headers);
+      response.pipe(res);
+    });
+    upstream.on("error", (error) => {
+      if (!res.headersSent) sendJson(res, 502, { ok: false, error: error.message });
+      else res.destroy();
+    });
+    req.pipe(upstream);
+  };
+
+  ctx.effect(() => {
+    const server = http.createServer((req, res) => { void canvas.handler(req, res); });
+    const listen = (port) => {
+      server.once("error", (error) => {
+        if (error.code === "EADDRINUSE" && port !== 0) {
+          log(`port ${port} busy, falling back to a free port`);
+          listen(0);
+          return;
+        }
+        log(`local server failed: ${error.message}`);
+      });
+      server.listen(port, "127.0.0.1", () => {
+        actualPort = server.address().port;
+        log(`canvas http://127.0.0.1:${actualPort}/ gateway=${gateway.href} workbench=${workbenchRoot}`);
+      });
+    };
+    listen(wantedPort);
+    return () => { try { server.close(); } catch {} };
+  }, "dsh-wujie-canvas: local canvas server");
+
+  ctx.effect(() => ctx.webServer.register({
+    kind: "prefix",
+    path: prefix,
+    handler: (req, res) => {
+      const url = new URL(req.url, "http://127.0.0.1");
+      if (url.pathname === `${prefix}/__status` || url.pathname === `${prefix}/__start`) {
+        proxyLocal(req, res, url.pathname.slice(prefix.length));
+        return;
+      }
+      if (!actualPort) {
+        sendText(res, 503, "画布服务正在启动，请稍后重试。");
+        return;
+      }
+      res.writeHead(302, { location: `http://127.0.0.1:${actualPort}/?dsh_embed=1` });
+      res.end();
+    },
+  }), "dsh-wujie-canvas: redirect and status proxy");
+
+  const statusTool = () => ({
+    name: "wujie_canvas_status",
+    description: "Check whether the local 无界画布 workbench, gateway, and ComfyUI are running. Does not start anything.",
+    parameters: { type: "object", properties: {}, additionalProperties: false },
+    output: textOutput(),
+    async execute() {
+      return { text: JSON.stringify(await collectStatus(), null, 2) };
+    },
+  });
+
+  const collectDiagnostics = async () => {
+    const [gatewayHealth, setup, resources, launcherHealth] = await Promise.all([
+      probeJson(new URL("/health", gateway), 3500),
+      probeJson(new URL("/api/setup/status", gateway), 8000),
+      probeJson(new URL("/api/resources/status", gateway), 10000),
+      probeJson(new URL("/health", `http://127.0.0.1:${launcherPort}`), 1800),
+    ]);
+    const setupStatus = setup.json?.status || null;
+    const summary = resources.json?.summary || null;
+    const installed = isWorkbenchRoot(workbenchRoot);
+    // /health races ComfyUI with a 1.5s timeout; the setup scan has a longer budget, so trust either positive reading.
+    const comfyOk = gatewayHealth.json?.comfy?.reachable === true || setupStatus?.comfyReachable === true;
+    const missingEntry = installed ? "" : "工作台目录缺少 start-local.bat / start-local.sh / launcher/start.mjs";
+    const problems = [];
+    if (!installed) problems.push({ level: "blocker", code: "workbench_missing", message: missingEntry, fix: `安装无界工作台，或在 cordis.patch.yml 的 dsh-wujie-canvas.config.workbenchRoot 里填绝对路径（当前探测值：${workbenchRoot}）` });
+    if (!gatewayHealth.ok) problems.push({ level: "blocker", code: "gateway_offline", message: `网关 ${gateway.href} 不可达`, fix: installed ? "启动本机工作台（wujie_canvas_start），或手动运行 start-local.bat" : "先安装工作台" });
+    if (gatewayHealth.ok && !comfyOk) problems.push({ level: "blocker", code: "comfy_offline", message: "ComfyUI 不可达（网关在线）", fix: "启动或重启 ComfyUI；确认 8188 端口与工作台配置一致" });
+    if (setup.json && setup.json.ok === false) problems.push({ level: "warning", code: "setup_unavailable", message: "网关 /api/setup/status 读取失败", fix: "确认网关版本包含 setup 接口" });
+    if (setupStatus?.lastError) problems.push({ level: "warning", code: "scan_error", message: `模型扫描报错：${setupStatus.lastError}`, fix: "在启动器里重新扫描模型" });
+    if (setupStatus?.counts && setupStatus.counts.available === 0) problems.push({ level: "warning", code: "no_workflow", message: "没有任何可用工作流", fix: "检查模型目录；在启动器体检里看缺什么" });
+    if (summary && Number(summary.missing) > 0) problems.push({ level: "warning", code: "resources_missing", message: `资源索引缺 ${summary.missing} 项（共 ${summary.allResources}）`, fix: "在启动器资源页下载缺失资源，或在模型下拉里自选替换" });
+    if (setupStatus?.stale === true) problems.push({ level: "info", code: "setup_stale", message: "模型扫描结果已过期", fix: "启动器里重新扫描" });
+    return {
+      ok: problems.every((item) => item.level !== "blocker"),
+      platform: process.platform,
+      workbench: { root: workbenchRoot, installed, launcherOk: launcherHealth.ok && launcherHealth.json?.ok === true, launcherPort },
+      gateway: {
+        url: gateway.href,
+        online: gatewayHealth.ok,
+        comfyOk,
+        comfyUrl: gatewayHealth.json?.comfy?.url || setup.json?.comfyUrl || "",
+      },
+      canvas: { port: actualPort, dist: canvasDist, distPresent: fs.existsSync(path.join(canvasDist, "index.html")) },
+      setup: setupStatus ? {
+        phase: setupStatus.phase,
+        comfyReachable: setupStatus.comfyReachable,
+        stale: setupStatus.stale,
+        counts: setupStatus.counts,
+        scanId: setupStatus.scanId,
+        lastError: setupStatus.lastError,
+      } : null,
+      resources: summary ? {
+        indexVersion: resources.json?.indexVersion || "",
+        packs: summary.packs,
+        present: summary.present,
+        missing: summary.missing,
+        missingSize: summary.missingSize,
+        recommendedMissing: summary.recommendedMissing,
+        hardware: resources.json?.hardware || null,
+        comfyRoot: resources.json?.comfyRoot || "",
+      } : null,
+      problems,
+      checklist: [
+        "1. 工作台目录存在且含启动入口",
+        "2. 网关 8190 /health 返回 ok",
+        "3. 网关 /health 里 comfy.reachable 为 true",
+        "4. /api/setup/status 里至少 1 个可用工作流",
+        "5. /api/resources/status 里 missing 为 0（或已自选替换）",
+        "6. DSH 里打开无界画布页并可读节点",
+      ],
+    };
+  };
+
+  const deployCheckTool = () => ({
+    name: "wujie_canvas_deploy_check",
+    description: "Read-only deployment health check for the local 无界画布 stack. Returns workbench presence, gateway/ComfyUI reachability, model scan status, resource gaps, and an ordered problem list with fixes. Starts nothing. Use this before telling the user how to deploy or repair.",
+    parameters: { type: "object", properties: {}, additionalProperties: false },
+    output: textOutput(),
+    async execute() {
+      return { text: JSON.stringify(await collectDiagnostics(), null, 2) };
+    },
+  });
+
+  const startTool = () => ({
+    name: "wujie_canvas_start",
+    description: "Start the local 无界画布 workbench (launcher, gateway and ComfyUI). Explicit action: only call it when the user asks to start or to fix an offline stack. Returns immediately with starting=true; poll wujie_canvas_status until gatewayOk becomes true.",
+    parameters: { type: "object", properties: {}, additionalProperties: false },
+    output: textOutput(),
+    async execute() {
+      const result = await startWorkbench();
+      return { text: JSON.stringify({ ...result, workbenchRoot, launcherPort }, null, 2) };
+    },
+  });
+
+  const stateTool = () => ({
+    name: "wujie_canvas_state",
+    description: "Read the current 无界画布 page: project title, nodes (id/type/position/size/status/prompt/model), connections, selection and viewport. The 无界画布 page must be open in DSH.",
+    parameters: { type: "object", properties: {}, additionalProperties: false },
+    output: textOutput(),
+    async execute() {
+      const result = await canvas.enqueue("state", {}, 15000);
+      if (result?.ok === false) throw new Error(result.error || "读取画布失败");
+      return { text: JSON.stringify(result.state, null, 2) };
+    },
+  });
+
+  const applyTool = () => ({
+    name: "wujie_canvas_apply_ops",
+    description: "Apply operations to the open 无界画布 page. Ops: add_node {type?, nodeType?, title?, position?, metadata?}; update_node {id, patch?, metadata?}; delete_node {id|ids|nodeType}; delete_connections {id|ids|all}; connect_nodes {fromNodeId, toNodeId}; set_viewport {viewport}; select_nodes {ids}; run_generation {nodeId, mode?, prompt?}. Use wujie_canvas_state first to get real node ids.",
+    parameters: {
+      type: "object",
+      properties: {
+        ops: { type: "array", items: { type: "object", additionalProperties: true }, description: "Canvas operations in order." },
+      },
+      required: ["ops"],
+      additionalProperties: false,
+    },
+    output: textOutput(),
+    async execute(args) {
+      const result = await canvas.enqueue("apply_ops", { ops: Array.isArray(args?.ops) ? args.ops : [] }, 20000);
+      if (result?.ok === false) throw new Error(result.error || "修改画布失败");
+      return { text: JSON.stringify(result.result, null, 2) };
+    },
+  });
+
+
+  // DSH 0.3.x: register the canvas tools on the plugin's own tools scope so every
+  // Agent sees them (the pre-kernel per-agent agent/created hook is not needed).
+  for (const tool of [statusTool(), deployCheckTool(), startTool()]) {
+    const dispose = ctx.tools.register(tool);
+    if (typeof dispose === "function") ctx.effect(() => dispose);
+  }
+
+  ctx.effect(() => () => canvas.close?.());
+
+  return { queue: canvas.queue };
+}
