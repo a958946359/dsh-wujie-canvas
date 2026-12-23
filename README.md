@@ -2,7 +2,7 @@
 
 DeepSeek Harness（DSH）插件：在 DSH 中嵌入无界画布页面，提供右侧对话面板、官方语音输入入口，并把 7 个无界画布工具转发给无界画布里的 **画布代理与同步** 插件（`canvas-agent` v2.0.x）执行。
 
-> 版本：1.4.3（DSH skill 规范化版）。DSH 侧保留界面、工具声明与参数渲染；实际的生图、编辑、视频生成、任务队列和画布节点回写由无界画布插件负责。
+> 版本：1.4.4（DSH skill 规范化版）。DSH 侧保留界面、工具声明与参数渲染；实际的生图、编辑、视频生成、任务队列和画布节点回写由无界画布插件负责。
 
 ## 功能
 
@@ -10,7 +10,7 @@ DeepSeek Harness（DSH）插件：在 DSH 中嵌入无界画布页面，提供�
 - **右侧 DSH 对话面板**：在嵌入页右侧显示当前 DSH 会话、可切换会话、直接发送/停止/清空输入；助手流式输出时自动滚动跟随到底部（监听内容变化并等待排版完成）。面板使用 DSH 主题 token（`--dsw-alias-*`），文案通过 DSH Client locale 注册的中英文 namespace 渲染，并随 DSH 语言切换。
 - **工具调用默认折叠**：纯工具调用的助手消息会按连续段合并为一行可点击的「已折叠 N 次工具调用」，默认隐藏具体工具名；点击后展开查看每条 `[调用工具 xxx]`，再点收起。带正文的助手消息仍显示正文，附带的工具调用折在正文下方的同一开关里。切换会话会重置折叠状态。
 - **系统提醒默认折叠**：消息文本中的 `<system-reminder>…</system-reminder>`（以及 `system-reminder` 类型块）会从可见正文中剥离，单独收起为「已折叠 N 条系统提醒」按钮；连续的纯系统提醒合并为一个分组，点击才展开查看原始内容。带正文的消息仍显示正文，系统提醒折在正文下方；中英文均有对应词条。
-- **Mnemon 运行时记忆快照默认折叠**：`MNEMON RUNTIME MEMORY SNAPSHOT` 开头的 `USER.md`/`MEMORY.md` 快照块，以及 `MNEMON VIEW TOOLS …`、`MNEMON VIEW ROUTES …`、`MNEMON VIEW AVAILABILITY …` 上下文行，会和系统提醒一起收入可折叠分组，不再占据聊天正文；点击才展开查看原文。
+- **Mnemon 运行时记忆快照默认折叠**：`MNEMON RUNTIME MEMORY SNAPSHOT` 开头的 `USER.md`/`MEMORY.md` 快照块，以及 `MNEMON VIEW TOOLS …`、`MNEMON VIEW ROUTES …`、`MNEMON VIEW AVAILABILITY …` 上下文行，会和系统提醒一起收入可折叠分组，不再占据聊天正文；点击才展开查看原文。兼容 CRLF；当 DSH 把快照/工具清单直接拼接到用户正文前面或同一文本块时，会按快照闭合标签和工具名清单边界切分，折叠快照部分并保留用户实际输入的文字。
 - **官方语音输入**：输入框右侧竖排「发送」+ 圆形麦克风按钮；使用 DSH 官方 `ctx.remote.speech.transcribe`，识别文本自动追加到输入框草稿。按钮文案和状态提示同样走 DSH locale 与主题 token。
 - **无界画布工具（薄转发）**：DSH 模型仍看到与原来一致的 7 个工具，但 `execute` 只向画布插件网关 `POST /api/plugins/canvas-agent/tools/execute` 转发工具名和参数：
   - `wujie_list_models`

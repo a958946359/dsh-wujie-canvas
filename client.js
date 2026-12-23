@@ -212,16 +212,75 @@ window.__ModuleLoader__.load({
       return null;
     }
 
+    const MNEMON_VIEW_TOOLS_HEADER = "MNEMON VIEW TOOLS (available in this View):";
+
+    // Consume only the tool-name list after the header. User text may be glued
+    // directly after the last tool name (for example "mnemon_remember这类信息").
+    function consumeMnemonToolList(text, start) {
+      const tokenRe = /^(?:mnemon_[A-Za-z0-9_]+|[A-Za-z_][A-Za-z0-9_-]*)(?:[ \t]*\/[ \t]*(?:mnemon_[A-Za-z0-9_]+|[A-Za-z_][A-Za-z0-9_-]*))*/;
+      let pos = start + MNEMON_VIEW_TOOLS_HEADER.length;
+      while (pos < text.length && (text[pos] === " " || text[pos] === "\t")) pos += 1;
+      let lastGood = pos;
+      while (pos < text.length) {
+        const match = tokenRe.exec(text.slice(pos));
+        if (!match) break;
+        pos += match[0].length;
+        lastGood = pos;
+        const separator = /^[ \t]*,[ \t]*/.exec(text.slice(pos));
+        if (!separator) break;
+        pos += separator[0].length;
+      }
+      return lastGood;
+    }
+
     function splitReminderText(rawText) {
       const reminders = [];
-      let source = String(rawText || "");
-      const trimmed = source.trim();
-      // Mnemon injects standalone snapshots and view tool/route/availability lines as context blocks.
-      if (/^MNEMON (?:RUNTIME MEMORY SNAPSHOT(?:\n|$)|VIEW TOOLS \(|VIEW ROUTES \(|VIEW AVAILABILITY \()/.test(trimmed)) {
-        if (trimmed) reminders.push(trimmed);
-        return { text: "", reminders };
+      const source = String(rawText || "").replace(/^\uFEFF/, "").trim();
+      if (!source) return { text: "", reminders };
+
+      // Mnemon can prepend a runtime snapshot (possibly containing view-tools
+      // lines) to the same text block as the user's actual message. Keep the
+      // injected prefix folded and preserve any glued user text as visible.
+      if (/^MNEMON RUNTIME MEMORY SNAPSHOT\r?\n/.test(source)) {
+        const closeTag = "</runtime-memory-file>";
+        const lastClose = source.lastIndexOf(closeTag);
+        let pos = lastClose >= 0 ? lastClose + closeTag.length : 0;
+        for (let guard = 0; guard < 6; guard += 1) {
+          let cursor = pos;
+          while (cursor < source.length && /\s/.test(source[cursor])) cursor += 1;
+          const rest = source.slice(cursor);
+          if (rest.startsWith(MNEMON_VIEW_TOOLS_HEADER)) {
+            const end = consumeMnemonToolList(source, cursor);
+            if (end <= cursor) break;
+            pos = end;
+            continue;
+          }
+          if (/^MNEMON VIEW (?:ROUTES|AVAILABILITY) \(/.test(rest)) {
+            const newline = rest.indexOf("\n");
+            pos = newline >= 0 ? cursor + newline : source.length;
+            continue;
+          }
+          break;
+        }
+        const snapshot = source.slice(0, pos).trim();
+        if (snapshot) reminders.push(snapshot);
+        const visible = source.slice(pos).trim();
+        if (!visible) return { text: "", reminders };
+        return { text: visible, reminders };
       }
-      const visible = source.replace(/^MNEMON VIEW (?:TOOLS|ROUTES|AVAILABILITY)[^\n]*(?:\n|$)/gm, (match) => {
+
+      let rest = source;
+      if (rest.startsWith(MNEMON_VIEW_TOOLS_HEADER)) {
+        const end = consumeMnemonToolList(rest, 0);
+        reminders.push(rest.slice(0, end).trim());
+        rest = rest.slice(end).trim();
+      } else if (/^MNEMON VIEW (?:ROUTES|AVAILABILITY) \(/.test(rest)) {
+        const newline = rest.indexOf("\n");
+        const end = newline >= 0 ? newline : rest.length;
+        reminders.push(rest.slice(0, end).trim());
+        rest = rest.slice(end).trim();
+      }
+      const visible = rest.replace(/^MNEMON VIEW (?:TOOLS|ROUTES|AVAILABILITY)[^\n]*(?:\n|$)/gm, (match) => {
         const line = String(match || "").trim();
         if (line) reminders.push(line);
         return "";
