@@ -18,6 +18,9 @@ window.__ModuleLoader__.load({
         "tool.group": "已折叠 {count} 次工具调用",
         "tool.expand": "展开查看工具调用",
         "tool.collapse": "收起工具调用",
+        "reminder.group": "已折叠 {count} 条系统提醒",
+        "reminder.expand": "展开查看系统提醒",
+        "reminder.collapse": "收起系统提醒",
         "err.unknown": "未知错误",
         "err.audioUnsupported": "当前环境不支持音频处理",
         "err.emptyAudio": "录音内容为空",
@@ -93,6 +96,9 @@ window.__ModuleLoader__.load({
         "tool.group": "{count} tool calls hidden",
         "tool.expand": "Show tool calls",
         "tool.collapse": "Hide tool calls",
+        "reminder.group": "{count} system reminders hidden",
+        "reminder.expand": "Show system reminders",
+        "reminder.collapse": "Hide system reminders",
         "err.unknown": "Unknown error",
         "err.audioUnsupported": "Audio processing is not supported in this environment",
         "err.emptyAudio": "The recording is empty",
@@ -206,18 +212,37 @@ window.__ModuleLoader__.load({
       return null;
     }
 
+    function splitReminderText(rawText) {
+      const reminders = [];
+      const visible = String(rawText || "").replace(/<system-reminder\b[^>]*>[\s\S]*?<\/system-reminder>/gi, (match) => {
+        const text = String(match || "").trim();
+        if (text) reminders.push(text);
+        return "";
+      }).trim();
+      return { text: visible, reminders };
+    }
+
     function parseMessageContent(content) {
-      if (typeof content === "string") return { text: content.trim(), tools: [] };
-      if (!Array.isArray(content)) return { text: "", tools: [] };
+      if (typeof content === "string") return { ...splitReminderText(content), tools: [] };
+      if (!Array.isArray(content)) return { text: "", tools: [], reminders: [] };
       const parts = [];
       const tools = [];
+      const reminders = [];
       for (const block of content) {
         if (!block || typeof block !== "object") continue;
-        if (block.type === "text" && typeof block.text === "string" && block.text.trim()) parts.push(block.text);
+        if (block.type === "text" && typeof block.text === "string" && block.text.trim()) {
+          const split = splitReminderText(block.text);
+          if (split.text) parts.push(split.text);
+          reminders.push(...split.reminders);
+        }
         else if (block.type === "image") parts.push(tr("content.image"));
         else if (block.type === "tool-call") tools.push(block.name || "?");
+        else if (block.type === "system-reminder" || block.type === "system_reminder") {
+          const text = String(block.text || block.content || "").trim();
+          if (text) reminders.push(text);
+        }
       }
-      return { text: parts.join("\n").trim(), tools };
+      return { text: parts.join("\n").trim(), tools, reminders };
     }
 
     function extractMessages(eventWindow) {
@@ -229,17 +254,25 @@ window.__ModuleLoader__.load({
         const ev = entry.event;
         if (ev.type === "user/message") {
           const message = ev.data;
-          const text = parseMessageContent(message && message.content).text;
-          if (text) out.push({ key: String(ev.seq !== undefined ? ev.seq : "u" + i), role: "user", text });
+          const parsed = parseMessageContent(message && message.content);
+          if (parsed.text || parsed.reminders.length > 0) {
+            out.push({
+              key: String(ev.seq !== undefined ? ev.seq : "u" + i),
+              role: "user",
+              text: parsed.text,
+              reminders: parsed.reminders,
+            });
+          }
         } else if (ev.type === "assistant/message") {
           const message = ev.data && ev.data.message;
           const parsed = parseMessageContent(message && message.content);
-          if (parsed.text || parsed.tools.length > 0) {
+          if (parsed.text || parsed.tools.length > 0 || parsed.reminders.length > 0) {
             out.push({
               key: String(ev.seq !== undefined ? ev.seq : "a" + i),
               role: "assistant",
               text: parsed.text,
               tools: parsed.tools,
+              reminders: parsed.reminders,
             });
           }
         }
@@ -386,25 +419,40 @@ window.__ModuleLoader__.load({
       const messages = React.useMemo(() => extractMessages(load.eventWindow), [load.eventWindow]);
       const displayItems = React.useMemo(() => {
         const items = [];
-        let group = null;
+        let toolGroup = null;
+        let reminderGroup = null;
         for (const message of messages) {
-          const toolOnly = message.role === "assistant" && !message.text && Array.isArray(message.tools) && message.tools.length > 0;
+          const tools = Array.isArray(message.tools) ? message.tools : [];
+          const reminders = Array.isArray(message.reminders) ? message.reminders : [];
+          const hasText = Boolean(message.text);
+          const toolOnly = !hasText && tools.length > 0 && reminders.length === 0;
+          const reminderOnly = !hasText && tools.length === 0 && reminders.length > 0;
           if (toolOnly) {
-            if (!group) {
-              group = { kind: "toolGroup", key: "tool-group-" + message.key, count: 0, tools: [] };
-              items.push(group);
+            reminderGroup = null;
+            if (!toolGroup) {
+              toolGroup = { kind: "toolGroup", key: "tool-group-" + message.key, count: 0, tools: [] };
+              items.push(toolGroup);
             }
-            group.count += message.tools.length;
-            group.tools.push(...message.tools);
+            toolGroup.count += tools.length;
+            toolGroup.tools.push(...tools);
+          } else if (reminderOnly) {
+            toolGroup = null;
+            if (!reminderGroup) {
+              reminderGroup = { kind: "reminderGroup", key: "reminder-group-" + message.key, count: 0, reminders: [] };
+              items.push(reminderGroup);
+            }
+            reminderGroup.count += reminders.length;
+            reminderGroup.reminders.push(...reminders);
           } else {
-            group = null;
+            toolGroup = null;
+            reminderGroup = null;
             items.push({ ...message, kind: "message" });
           }
         }
         return items;
       }, [messages]);
       const running = Boolean(load.snapshot && load.snapshot.running);
-      const messagesSignature = messages.length + "|" + messages.reduce((sum, item) => sum + String(item.text || "").length + (Array.isArray(item.tools) ? item.tools.length * 16 : 0), 0);
+      const messagesSignature = messages.length + "|" + messages.reduce((sum, item) => sum + String(item.text || "").length + (Array.isArray(item.tools) ? item.tools.length * 16 : 0) + (Array.isArray(item.reminders) ? item.reminders.reduce((n, reminder) => n + String(reminder || "").length, 0) : 0), 0);
 
       React.useEffect(() => {
         const el = scrollerRef.current;
@@ -626,12 +674,13 @@ window.__ModuleLoader__.load({
       const toggleTools = (key) => {
         setOpenTools((prev) => ({ ...prev, [key]: !prev[key] }));
       };
-      const toolToggle = (key, count) => {
+      const groupToggle = (key, count, kind) => {
         const expanded = Boolean(openTools[key]);
+        const isReminder = kind === "reminders";
         return h("button", {
           type: "button",
           "aria-expanded": expanded,
-          title: expanded ? tr("tool.collapse") : tr("tool.expand"),
+          title: isReminder ? (expanded ? tr("reminder.collapse") : tr("reminder.expand")) : (expanded ? tr("tool.collapse") : tr("tool.expand")),
           onClick: () => toggleTools(key),
           style: {
             display: "inline-flex",
@@ -648,9 +697,9 @@ window.__ModuleLoader__.load({
             fontFamily: "inherit",
             whiteSpace: "normal",
           },
-        },
+          },
           h("span", { "aria-hidden": true }, expanded ? "▾" : "▸"),
-          h("span", null, tr("tool.group", { count }))
+          h("span", null, tr(isReminder ? "reminder.group" : "tool.group", { count }))
         );
       };
       const toolList = (key, tools) => {
@@ -668,6 +717,25 @@ window.__ModuleLoader__.load({
               whiteSpace: "normal",
             },
           }, tr("content.toolCall", { name })))
+        );
+      };
+      const reminderList = (key, reminders) => {
+        if (!openTools[key]) return null;
+        return h("div", { style: { display: "flex", flexDirection: "column", gap: 4, marginTop: 4 } },
+          reminders.map((text, index) => h("div", {
+            key: key + "-reminder-" + index,
+            style: {
+              padding: "5px 8px",
+              borderRadius: 8,
+              background: "var(--dsw-alias-bg-base)",
+              border: "1px solid var(--dsw-alias-border-l1)",
+              color: "var(--dsw-alias-label-secondary)",
+              fontSize: 11.5,
+              lineHeight: 1.6,
+              whiteSpace: "pre-wrap",
+              wordBreak: "break-word",
+            },
+          }, text))
         );
       };
 
@@ -713,12 +781,22 @@ window.__ModuleLoader__.load({
                 key: item.key,
                 style: { alignSelf: "flex-start", maxWidth: "94%" },
               },
-                toolToggle(item.key, item.count),
+                groupToggle(item.key, item.count, "tools"),
                 toolList(item.key, item.tools)
+              );
+            }
+            if (item.kind === "reminderGroup") {
+              return h("div", {
+                key: item.key,
+                style: { alignSelf: "flex-start", maxWidth: "94%" },
+              },
+                groupToggle(item.key, item.count, "reminders"),
+                reminderList(item.key, item.reminders)
               );
             }
             const message = item;
             const hasTools = Array.isArray(message.tools) && message.tools.length > 0;
+            const hasReminders = Array.isArray(message.reminders) && message.reminders.length > 0;
             return h("div", {
               key: message.key,
               style: {
@@ -737,8 +815,12 @@ window.__ModuleLoader__.load({
             },
               message.text ? message.text : null,
               hasTools ? h("div", { style: { marginTop: message.text ? 6 : 0 } },
-                toolToggle(message.key, message.tools.length),
+                groupToggle(message.key, message.tools.length, "tools"),
                 toolList(message.key, message.tools)
+              ) : null,
+              hasReminders ? h("div", { style: { marginTop: (message.text || hasTools) ? 6 : 0 } },
+                groupToggle("reminders-" + message.key, message.reminders.length, "reminders"),
+                reminderList("reminders-" + message.key, message.reminders)
               ) : null
             );
           }),
