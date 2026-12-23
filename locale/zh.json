@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "无界画布",
-    "description": "在 DSH 侧栏加入「无界画布」入口：嵌入打开本机已安装的无界画布工作台，右侧提供「DSH 对话」面板，支持直接发送与停止、流式回复自动滚动到底部，工具调用消息、系统提醒与 Mnemon 运行时记忆快照/视图工具清单默认折叠为可点击展开的分组，并有使用 DSH 官方语音识别的圆形麦克风按钮。DSH 模型可调用的 wujie_list_models、wujie_model_schema、wujie_generate_image、wujie_edit_image、wujie_generate_video、wujie_video_status、wujie_video_cancel 工具只做薄转发，实际执行由无界画布里的「画布代理与同步」插件（canvas-agent v2.0.x）负责；需在无界画布中安装并启用该插件，才能生成画布节点。另含 wujie_canvas_status、wujie_canvas_deploy_check、wujie_canvas_start 生命周期工具。使用前需本机已安装无界画布并同意使用协议，生图/视频还需网关与 ComfyUI 可用。插件不打包画布前端、ComfyUI、模型、API Key 或用户数据，不含画布内置助手，也不会自动启动工作台。嵌入的画布页面仍由无界画布自身渲染，不跟随 DSH 主题或语言；DSH 自己实现的工具栏、对话面板与语音按钮使用 DSH 主题 token 并跟随 DSH 当前语言。语音输入还依赖 DSH 官方语音服务。关闭本插件会移除侧栏页面、右侧对话面板、语音按钮和这些工具。"
+    "description": "在 DSH 侧栏加入「无界画布」入口：嵌入打开本机已安装的无界画布工作台，右侧提供「DSH 对话」面板，支持直接发送与停止、流式回复自动滚动到底部，工具调用消息、系统提醒与 Mnemon 运行时记忆快照/视图工具清单默认折叠为可点击展开的分组，并有使用 DSH 官方语音识别的圆形麦克风按钮。DSH 模型可调用的 wujie_list_models、wujie_model_schema、wujie_generate_image、wujie_edit_image、wujie_generate_video、wujie_video_status、wujie_video_cancel 工具只做薄转发，实际执行由无界画布里的「画布代理与同步」插件（canvas-agent v2.0.x）负责；需在无界画布中安装并启用该插件，才能生成画布节点。另含 wujie_canvas_status、wujie_canvas_deploy_check、wujie_canvas_start 生命周期工具。使用前需本机已安装无界画布并同意使用协议，生图/视频还需网关与 ComfyUI 可用。插件不打包画布前端、ComfyUI、模型、API Key 或用户数据，不含画布内置助手，也不会自动启动工作台。嵌入的画布页面仍由无界画布自身渲染，不跟随 DSH 主题或语言；DSH 自己实现的工具栏、对话面板与语音按钮使用 DSH 主题 token 并跟随 DSH 当前语言。语音输入还依赖 DSH 官方语音服务。关闭本插件会移除侧栏页面、右侧对话面板、语音按钮和这些工具。 本插件是上游项目 1314521gjy/dsh-wujie-canvas（v0.3.2，MIT）的社区衍生版本；衷心感谢原作者 GitHub @1314521gjy 及所有贡献者。"
   }
 }

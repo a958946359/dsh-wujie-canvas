@@ -4,6 +4,14 @@ DeepSeek Harness（DSH）插件：在 DSH 中嵌入无界画布页面，提供�
 
 > 版本：1.5.0（DSH skill 规范化版）。DSH 侧保留界面、工具声明与参数渲染；实际的生图、编辑、视频生成、工具适配、任务队列和画布节点回写由无界画布插件负责。
 
+## 来源与致谢
+
+本项目源自 **[1314521gjy/dsh-wujie-canvas](https://github.com/1314521gjy/dsh-wujie-canvas)**（v0.3.2，MIT License）——把无界画布带入 DeepSeek Harness 的原创 DSH 插件项目。
+
+衷心感谢原作者 **[GitHub @1314521gjy](https://github.com/1314521gjy)** 以及上游项目的所有贡献者：你们完成了最初的设计、DSH 插件骨架、嵌入画布与本机服务等基础工作并选择以 MIT 许可开源，本项目才能在此基础上继续演进。上游的原创思路与开源贡献应得到完整认可；本仓库是社区衍生/适配版本，并非上游官方仓库，与上游的差异由本仓库维护者负责。
+
+上游版权与许可文本原样保留在 [`LICENSE-wujie-canvas`](LICENSE-wujie-canvas)；本仓库的派生范围、修改与第三方声明见 [`NOTICE-wujie-canvas.md`](NOTICE-wujie-canvas.md)。
+
 ## 功能
 
 - **无界画布嵌入页**：通过 DSH 左侧「无界画布」进入；画布页由本机服务器（默认 `127.0.0.1:8294`）提供，读取你本机安装的无界画布前端（`<workbenchRoot>\infinite-canvas\web\dist`），不打包旧版前端快照；`/gateway/*`、`/api/*`、`/v1/*`、`/files/*` 同源代理到本机网关。
@@ -89,5 +97,6 @@ DeepSeek Harness（DSH）插件：在 DSH 中嵌入无界画布页面，提供�
 ## 许可与来源
 
 - 本插件代码：MIT（见 `LICENSE`）。
-- `client.js`、`canvas-host.js` 的 UI/本机服务器部分衍生自 MIT 许可的 [1314521gjy/dsh-wujie-canvas](https://github.com/1314521gjy/dsh-wujie-canvas) v0.3.2，并按 DSH 0.3.x API 适配；详见 `LICENSE-wujie-canvas` 与 `NOTICE-wujie-canvas.md`。
+- 上游项目：[1314521gjy/dsh-wujie-canvas](https://github.com/1314521gjy/dsh-wujie-canvas) v0.3.2（MIT），感谢原作者 [@1314521gjy](https://github.com/1314521gjy) 与所有贡献者。
+- `client.js`、`canvas-host.js` 的 UI/本机服务器部分衍生自该上游项目，并按 DSH 0.3.x API 适配；DSH-themed 对话面板、消息折叠、语音入口、薄转发工具与 canvas-agent 网关集成是本仓库在上游基础上的后续改动。详见 `LICENSE-wujie-canvas` 与 `NOTICE-wujie-canvas.md`。
 - 无界画布前端、ComfyUI、模型及用户数据不在本仓库中，也不随本仓库分发。
