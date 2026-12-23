@@ -806,7 +806,9 @@ export function apply(ctx, config) {
   async function runPluginTool(name, args, exec = {}) {
     const base = await resolveGateway(settings, exec.signal)
     const headers = await consentHeaders(base, settings, exec.signal)
-    const timeoutMs = Math.max(settings.requestTimeoutMs + 180000, 16 * 60 * 1000)
+    // Video upscale / interpolation adapters can wait up to 25 minutes; keep the
+    // thin connector request open longer than the longest adapter timeout.
+    const timeoutMs = Math.max(settings.requestTimeoutMs + 180000, 30 * 60 * 1000)
     try {
       const payload = await requestJson(base, '/api/plugins/canvas-agent/tools/execute', {
         method: 'POST',
