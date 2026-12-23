@@ -1034,6 +1034,7 @@ export function apply(ctx, config) {
       type: 'object',
       properties: {
         model: { type: 'string', description: 'Available image model id, e.g. "image-z-image-turbo".' },
+        loras: { type: 'array', items: { type: 'object', properties: { name: { type: 'string' }, strength: { type: 'number' } }, required: ['name'] }, description: 'Optional LoRA stack (max 10); use wujie_list_loras for names.' },
         prompt: { type: 'string', description: 'What to draw (positive prompt).' },
         negative: { type: 'string', description: 'Optional negative prompt.' },
         size: { type: 'string', description: 'Optional output size "WIDTHxHEIGHT", e.g. "1024x1024".' },
@@ -1155,6 +1156,7 @@ export function apply(ctx, config) {
       type: 'object',
       properties: {
         model: { type: 'string', description: 'Image model id that supports editing variants, e.g. "image-qwen21".' },
+        loras: { type: 'array', items: { type: 'object', properties: { name: { type: 'string' }, strength: { type: 'number' } }, required: ['name'] }, description: 'Optional LoRA stack (max 10); use wujie_list_loras for names.' },
         prompt: { type: 'string', description: 'Edit instruction / description of the desired result.' },
         images: {
           type: 'array',
@@ -1303,6 +1305,7 @@ export function apply(ctx, config) {
       type: 'object',
       properties: {
         model: { type: 'string', description: 'Available video model id, e.g. "video-h3-ref2va-novdn".' },
+        loras: { type: 'array', items: { type: 'object', properties: { name: { type: 'string' }, strength: { type: 'number' } }, required: ['name'] }, description: 'Optional LoRA stack (max 10); use wujie_list_loras for names.' },
         prompt: { type: 'string', description: 'What happens in the video: subject, action, camera, style.' },
         images: {
           type: 'array',
