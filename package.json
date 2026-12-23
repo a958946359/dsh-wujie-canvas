@@ -1,6 +1,6 @@
 {
   "name": "dsh-wujie-bridge",
-  "version": "1.5.2",
+  "version": "1.5.3",
   "private": true,
   "license": "MIT",
   "description": "Community adaptation for DSH 0.3.x of 1314521gjy/dsh-wujie-canvas (with sincere thanks to the upstream author and contributors): Wujie Canvas (无界画布) in DeepSeek Harness with embedded sidebar canvas page, DSH-themed localized chat dock, official voice input and thin forwarding to the canvas-agent plugin gateway.",
