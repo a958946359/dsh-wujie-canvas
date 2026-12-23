@@ -1567,6 +1567,69 @@ export function apply(ctx, config) {
   // Sidebar page + embedded Wujie Canvas UI + canvas state/apply tools.
   // (canvas-host.js is the MIT-licensed pre-kernel dsh-wujie-canvas Host half,
   // adapted to DSH 0.3.x global tool registration; client.js is adapted similarly.)
+  // Toolkit adapter tools (implemented inside the canvas-agent plugin gateway).
+  const forwarded = (name, description, parameters, timeoutMs) => register({
+    name,
+    description,
+    parameters,
+    output: { schema: { type: 'object' }, render: (_args, value) => jsonRender(value) },
+    render: (_args, value) => jsonRender(value),
+    timeoutMs,
+  })
+  forwarded('wujie_list_loras', 'List available ComfyUI LoRA weights; pass [{name, strength}] via params.loras (max 10) in generation tools.',
+    { type: 'object', properties: { q: { type: 'string', description: 'Optional name filter' } } }, 60000)
+  forwarded('wujie_image_upscale', 'Upscale one image via Wujie Canvas upscale workflows (image-esrgan-upscale or image-seedvr2-upscale).',
+    { type: 'object', required: ['image'], properties: {
+      image: { type: 'string', description: 'Absolute local path to the source image' },
+      model: { type: 'string', description: 'Upscale workflow id, default image-esrgan-upscale' },
+      params: { type: 'object', description: 'Workflow params (resolution/seed/color_correction/upscale_model)' },
+      prompt: { type: 'string' },
+    } }, 16 * 60 * 1000)
+  forwarded('wujie_four_view', 'Generate a 4-view character sheet (face close-up, front, side, back) from one character reference image.',
+    { type: 'object', required: ['image'], properties: {
+      image: { type: 'string', description: 'Absolute local path to the character reference image' },
+      prompt: { type: 'string', description: 'Overrides the default four-view prompt' },
+      params: { type: 'object' },
+    } }, 16 * 60 * 1000)
+  forwarded('wujie_image_transform', 'Locally transform an image: rotate, crop, scale, or split into a grid; outputs are saved and written to the canvas.',
+    { type: 'object', required: ['image', 'operation'], properties: {
+      image: { type: 'string' },
+      operation: { type: 'string', enum: ['rotate', 'crop', 'scale', 'split'] },
+      angle: { type: 'number', description: 'rotate degrees' },
+      x: { type: 'number', description: 'crop left (0-1 normalized or pixels)' },
+      y: { type: 'number' },
+      width: { type: 'number', description: 'crop width or scale target width' },
+      height: { type: 'number', description: 'crop height or scale target height' },
+      scale: { type: 'number', description: 'scale multiplier' },
+      rows: { type: 'integer', description: 'split rows, default 2' },
+      cols: { type: 'integer', description: 'split cols, default 2' },
+    } }, 10 * 60 * 1000)
+  forwarded('wujie_video_interpolate', 'Interpolate a video 2x or 3x using RIFE via the Wujie video-toolkit gateway.',
+    { type: 'object', required: ['video'], properties: {
+      video: { type: 'string', description: 'Absolute local path to the video' },
+      multiplier: { type: 'string', enum: ['2x', '3x'], description: 'Default 2x' },
+      waitSeconds: { type: 'number', description: 'Seconds to wait, default 120; 0 returns immediately' },
+    } }, 20 * 60 * 1000)
+  forwarded('wujie_video_upscale', 'Upscale a video using Wujie Canvas video upscale workflows (seedvr2/esrgan/relayvsr).',
+    { type: 'object', required: ['video'], properties: {
+      video: { type: 'string' },
+      model: { type: 'string', description: 'Default video-seedvr2-upscale' },
+      params: { type: 'object' },
+      waitSeconds: { type: 'number', description: 'Default 180' },
+    } }, 25 * 60 * 1000)
+  forwarded('wujie_video_frame', 'Extract the first, last, or timestamp frame of a video as a PNG and write it to the canvas.',
+    { type: 'object', required: ['video'], properties: {
+      video: { type: 'string' },
+      position: { type: 'string', enum: ['first', 'last', 'time'], description: 'Default first' },
+      time: { type: 'number', description: 'Seconds when position=time' },
+    } }, 5 * 60 * 1000)
+  forwarded('wujie_video_reference_prepare', 'Compose 2-4 reference images into one grid image to emulate video-toolkit multi-reference acceleration.',
+    { type: 'object', required: ['images'], properties: {
+      images: { type: 'array', items: { type: 'string' }, description: '2-4 local image paths' },
+      width: { type: 'integer', description: 'Cell width, default 768' },
+      height: { type: 'integer', description: 'Cell height, default 432' },
+    } }, 5 * 60 * 1000)
+
   canvasApi = installCanvas(ctx, {
     prefix: settings.prefix,
     gateway: gatewayAtStartup(settings),
