@@ -2,7 +2,7 @@
 
 DeepSeek Harness（DSH）插件：在 DSH 中嵌入无界画布页面，提供右侧对话面板、官方语音输入入口，并把 7 个无界画布工具转发给无界画布里的 **画布代理与同步** 插件（`canvas-agent` v2.0.x）执行。
 
-> 版本：1.4.4（DSH skill 规范化版）。DSH 侧保留界面、工具声明与参数渲染；实际的生图、编辑、视频生成、任务队列和画布节点回写由无界画布插件负责。
+> 版本：1.5.0（DSH skill 规范化版）。DSH 侧保留界面、工具声明与参数渲染；实际的生图、编辑、视频生成、工具适配、任务队列和画布节点回写由无界画布插件负责。
 
 ## 功能
 
@@ -12,7 +12,7 @@ DeepSeek Harness（DSH）插件：在 DSH 中嵌入无界画布页面，提供�
 - **系统提醒默认折叠**：消息文本中的 `<system-reminder>…</system-reminder>`（以及 `system-reminder` 类型块）会从可见正文中剥离，单独收起为「已折叠 N 条系统提醒」按钮；连续的纯系统提醒合并为一个分组，点击才展开查看原始内容。带正文的消息仍显示正文，系统提醒折在正文下方；中英文均有对应词条。
 - **Mnemon 运行时记忆快照默认折叠**：`MNEMON RUNTIME MEMORY SNAPSHOT` 开头的 `USER.md`/`MEMORY.md` 快照块，以及 `MNEMON VIEW TOOLS …`、`MNEMON VIEW ROUTES …`、`MNEMON VIEW AVAILABILITY …` 上下文行，会和系统提醒一起收入可折叠分组，不再占据聊天正文；点击才展开查看原文。兼容 CRLF；当 DSH 把快照/工具清单直接拼接到用户正文前面或同一文本块时，会按快照闭合标签和工具名清单边界切分，折叠快照部分并保留用户实际输入的文字。
 - **官方语音输入**：输入框右侧竖排「发送」+ 圆形麦克风按钮；使用 DSH 官方 `ctx.remote.speech.transcribe`，识别文本自动追加到输入框草稿。按钮文案和状态提示同样走 DSH locale 与主题 token。
-- **无界画布工具（薄转发）**：DSH 模型仍看到与原来一致的 7 个工具，但 `execute` 只向画布插件网关 `POST /api/plugins/canvas-agent/tools/execute` 转发工具名和参数：
+- **无界画布工具（薄转发）**：DSH 模型看到 15 个工具，但 `execute` 只向画布插件网关 `POST /api/plugins/canvas-agent/tools/execute` 转发工具名和参数：
   - `wujie_list_models`
   - `wujie_model_schema`
   - `wujie_generate_image`
@@ -20,9 +20,12 @@ DeepSeek Harness（DSH）插件：在 DSH 中嵌入无界画布页面，提供�
   - `wujie_generate_video`
   - `wujie_video_status`
   - `wujie_video_cancel`
+  - `wujie_list_loras`、`wujie_image_upscale`、`wujie_four_view`、`wujie_image_transform`
+  - `wujie_video_interpolate`、`wujie_video_upscale`、`wujie_video_frame`、`wujie_video_reference_prepare`
+  - 生成工具支持 `loras` 参数（或 `params.loras`）叠加最多 10 个 LoRA
 - **画布生命周期工具**：`wujie_canvas_status`、`wujie_canvas_deploy_check`、`wujie_canvas_start`（来自 `canvas-host.js`）。
 
-配套的无界画布插件仓库：**wujie-canvas-agent-sync**（`canvas-agent` v2.0.x）。如果无界画布中没有安装/启用该插件，DSH 里的工具会明确提示未找到工具执行接口。
+配套的无界画布插件仓库：**wujie-canvas-agent-sync**（`canvas-agent` v2.0.4+）。如果无界画布中没有安装/启用该插件，DSH 里的工具会明确提示未找到工具执行接口。
 
 ## 按 DSH 插件 skill 的实现说明
 
