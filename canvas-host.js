@@ -148,7 +148,8 @@ const DEPLOY_SKILL = `# 无界画布 · DSH 部署与排障
 3. 找不到就改 profile 的 \`cordis.patch.yml\`：
 
 \`\`\`yaml
-- id: dsh-wujie-canvas
+- id: wujie-bridge
+  name: dsh-wujie-bridge
   config:
     workbenchRoot: 'D:\\无界工作台'
     launcherPort: 8290
@@ -802,7 +803,7 @@ export function installCanvas(ctx, rawConfig = {}) {
     const comfyOk = gatewayHealth.json?.comfy?.reachable === true || setupStatus?.comfyReachable === true;
     const missingEntry = installed ? "" : "工作台目录缺少 start-local.bat / start-local.sh / launcher/start.mjs";
     const problems = [];
-    if (!installed) problems.push({ level: "blocker", code: "workbench_missing", message: missingEntry, fix: `安装无界工作台，或在 cordis.patch.yml 的 dsh-wujie-canvas.config.workbenchRoot 里填绝对路径（当前探测值：${workbenchRoot}）` });
+    if (!installed) problems.push({ level: "blocker", code: "workbench_missing", message: missingEntry, fix: `安装无界工作台，或在 cordis.patch.yml 的 wujie-bridge.config.workbenchRoot 里填绝对路径（当前探测值：${workbenchRoot}）` });
     if (!gatewayHealth.ok) problems.push({ level: "blocker", code: "gateway_offline", message: `网关 ${gateway.href} 不可达`, fix: installed ? "启动本机工作台（wujie_canvas_start），或手动运行 start-local.bat" : "先安装工作台" });
     if (gatewayHealth.ok && !comfyOk) problems.push({ level: "blocker", code: "comfy_offline", message: "ComfyUI 不可达（网关在线）", fix: "启动或重启 ComfyUI；确认 8188 端口与工作台配置一致" });
     if (setup.json && setup.json.ok === false) problems.push({ level: "warning", code: "setup_unavailable", message: "网关 /api/setup/status 读取失败", fix: "确认网关版本包含 setup 接口" });
