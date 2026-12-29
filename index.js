@@ -25,10 +25,11 @@ import { readFile } from 'node:fs/promises'
 import { basename, join, resolve as resolvePath } from 'node:path'
 import { tmpdir } from 'node:os'
 import { installCanvas } from './canvas-host.js'
+import { createDshAssistantProvider } from './assistant-bridge.js'
 
 export const name = 'wujie-bridge'
 
-export const inject = ['tools', 'webServer']
+export const inject = ['tools', 'webServer', 'llm', 'agentDefaultModel']
 
 const DEFAULTS = {
   // Where the Wujie Canvas trial/workbench lives. Used to read the live gateway URL
@@ -984,6 +985,7 @@ export function apply(ctx, config) {
     workbenchRoot: settings.workbenchRoot,
     launcherPort: settings.launcherPort,
     port: settings.port ?? settings.canvasPort,
+    assistantProvider: createDshAssistantProvider(ctx),
     // Use the installed, current Wujie Canvas front-end (v1.0.4) rather than a
     // bundled snapshot. The old DSH-embedded front-end build is not shipped.
     canvasDist: String(settings.canvasDist || '').trim()

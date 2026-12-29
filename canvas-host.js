@@ -371,7 +371,7 @@ const DSH_EMBED_BRIDGE_SCRIPT = `(() => {
   loop();
 })();`;
 
-export function createCanvasHandler({ canvasDist, gateway: gatewayValue, workbenchRoot = "", statusProvider = null, startProvider = null, injectBridge = true, embedMode = false }) {
+export function createCanvasHandler({ canvasDist, gateway: gatewayValue, workbenchRoot = "", statusProvider = null, startProvider = null, assistantProvider = null, injectBridge = true, embedMode = false }) {
   const gateway = parseGateway(gatewayValue);
   const root = path.resolve(String(canvasDist || ""));
   const gatewayPort = gateway.port || (gateway.protocol === "https:" ? "443" : "80");
@@ -530,6 +530,67 @@ export function createCanvasHandler({ canvasDist, gateway: gatewayValue, workben
         const body = await readJsonBody(req);
         finish(String(body.id || ""), body.result ?? { ok: false, error: "empty result" });
         sendJson(res, 200, { ok: true });
+        return;
+      }
+      if (url.pathname === "/__assistant/config") {
+        if (!assistantProvider || typeof assistantProvider.configInfo !== "function") {
+          sendJson(res, 404, { ok: false, error: "DSH 模型桥不可用" });
+          return;
+        }
+        try {
+          const info = await assistantProvider.configInfo();
+          sendJson(res, info?.ok === false ? 503 : 200, info);
+        } catch (error) {
+          sendJson(res, 500, { ok: false, error: error?.message || String(error) });
+        }
+        return;
+      }
+      if (url.pathname === "/__assistant/models") {
+        if (req.method !== "GET" && req.method !== "HEAD") {
+          sendJson(res, 405, { ok: false, error: "Method Not Allowed" });
+          return;
+        }
+        if (!assistantProvider || typeof assistantProvider.modelsInfo !== "function") {
+          sendJson(res, 404, { ok: false, error: "DSH 模型桥不可用" });
+          return;
+        }
+        try {
+          const info = await assistantProvider.modelsInfo();
+          sendJson(res, info?.ok === false ? 503 : 200, info);
+        } catch (error) {
+          sendJson(res, 500, { ok: false, error: error?.message || String(error) });
+        }
+        return;
+      }
+      if (url.pathname === "/__assistant/chat") {
+        if (req.method !== "POST") {
+          sendJson(res, 405, { ok: false, error: "Method Not Allowed" });
+          return;
+        }
+        if (!assistantProvider || typeof assistantProvider.chat !== "function") {
+          sendJson(res, 404, { ok: false, error: "DSH 模型桥不可用" });
+          return;
+        }
+        const controller = new AbortController();
+        const onClose = () => {
+          if (!res.writableEnded) controller.abort();
+        };
+        res.on("close", onClose);
+        try {
+          const body = await readJsonBody(req, 8 * 1024 * 1024);
+          const result = await assistantProvider.chat(body, controller.signal);
+          if (!res.headersSent) sendJson(res, result?.ok === false ? 502 : 200, result);
+        } catch (error) {
+          if (!res.headersSent) {
+            if (controller.signal.aborted || error?.name === "AbortError") {
+              sendJson(res, 499, { ok: false, error: "已取消" });
+            } else {
+              sendJson(res, 502, { ok: false, error: error?.message || String(error) });
+            }
+          }
+        } finally {
+          res.off("close", onClose);
+        }
         return;
       }
       if (url.pathname === "/__dsh_bridge.js") {
@@ -714,6 +775,7 @@ export function installCanvas(ctx, rawConfig = {}) {
     workbenchRoot,
     statusProvider: collectStatus,
     startProvider: startWorkbench,
+    assistantProvider: rawConfig.assistantProvider || null,
     injectBridge: rawConfig.injectBridge !== false,
     embedMode: rawConfig.embedMode === true,
   });

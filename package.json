@@ -1,9 +1,9 @@
 {
   "name": "dsh-wujie-bridge",
-  "version": "1.6.2",
+  "version": "1.7.1",
   "private": true,
   "license": "MIT",
-  "description": "Community adaptation of 1314521gjy/dsh-wujie-canvas for DSH >=0.3.0-rc.4 (tested on 0.3.0-rc.4; with sincere thanks to the upstream author and contributors): Wujie Canvas (无界画布) in DeepSeek Harness with embedded sidebar canvas page, DSH-themed localized chat dock, official voice input and thin forwarding to the canvas-agent plugin gateway.",
+  "description": "Community adaptation of 1314521gjy/dsh-wujie-canvas for DSH >=0.3.0-rc.4 (tested on 0.3.0-rc.4; with sincere thanks to the upstream author and contributors): Wujie Canvas (无界画布) in DeepSeek Harness with an embedded canvas page, thin forwarding to the canvas-agent plugin gateway, and a loopback DSH-model bridge for the canvas's built-in creative assistant. The legacy right-side DSH chat dock, message folding and voice-input entry were removed in 1.7.0; conversations now happen inside the Wujie canvas via the canvas-agent assistant.",
   "type": "module",
   "exports": {
     ".": "./index.js",
@@ -15,6 +15,7 @@
     "LICENSE",
     "index.js",
     "canvas-host.js",
+    "assistant-bridge.js",
     "client.js",
     "cordis.patch.yml",
     "locale/*.json",
